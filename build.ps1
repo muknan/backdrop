@@ -1,0 +1,23 @@
+# Builds the engine with the Visual Studio C++ build tools. Usage: ./build.ps1 [-Out folder] [-Only player,backdrop,test]
+param([string]$Out = "$PSScriptRoot\out", [string[]]$Only = @('player', 'backdrop', 'test'))
+$ErrorActionPreference = 'Stop'; $Only = $Only | ForEach-Object { $_ -split ',' }
+$vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (-not $vs) { throw 'The Visual Studio C++ build tools are not installed.' }
+if (-not $env:VSCMD_VER) { cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul 2>&1 && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($Matches[1])" $Matches[2] } } }
+$src = "$PSScriptRoot\src"; $obj = "$Out\obj"; New-Item -ItemType Directory -Force $obj | Out-Null
+function Run([string]$Exe, [string[]]$With) { $said = & $Exe @With 2>&1; if ($LASTEXITCODE) { $said | Out-Host; throw "$Exe failed ($LASTEXITCODE)" }; $said | Where-Object { "$_" -match 'warning' } | Out-Host }
+
+foreach ($s in 'vs', 'ps') { Run fxc @('/nologo', '/O3', '/T', "${s}_5_0", '/E', $s, '/Vn', "k_$s", '/Fh', "$obj\picture_$s.h", "$src\picture.hlsl") }
+$cl = '/nologo', '/std:c++20', '/O2', '/GL', '/MT', '/EHsc', '/W4', '/wd4127', '/wd4324', '/guard:cf', '/utf-8', "/I$obj", "/Fo$obj\"
+$link = '/link', '/LTCG', '/MANIFEST:EMBED', "/MANIFESTINPUT:$src\app.manifest", '/OPT:REF', '/OPT:ICF', 'user32.lib', 'gdi32.lib', 'ole32.lib', 'oleaut32.lib', 'uuid.lib'
+$parts = @{
+  player   = @{ exe = 'Backdrop Player.exe'; libs = 'd3d11.lib', 'dxgi.lib', 'dxguid.lib', 'dcomp.lib', 'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'psapi.lib', 'runtimeobject.lib', '/SUBSYSTEM:WINDOWS' }
+  backdrop = @{ exe = 'Backdrop.exe'; libs = 'shell32.lib', 'comctl32.lib', 'dwmapi.lib', 'wtsapi32.lib', 'advapi32.lib', 'comdlg32.lib', '/SUBSYSTEM:WINDOWS' }
+  test     = @{ exe = 'enginetest.exe'; libs = 'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'psapi.lib', 'shell32.lib', '/SUBSYSTEM:CONSOLE' }
+}
+foreach ($n in $Only) {
+  $files = @("$src\$n.cpp"); if (-not (Test-Path $files[0])) { continue }
+  if (Test-Path "$src\$n.rc") { Run rc @('/nologo', '/fo', "$obj\$n.res", "$src\$n.rc"); $files += "$obj\$n.res" }
+  Run cl ($cl + $files + "/Fe$Out\$($parts[$n].exe)" + $link + $parts[$n].libs)
+  "{0,-22} {1,6:N0} KB" -f $parts[$n].exe, ((Get-Item "$Out\$($parts[$n].exe)").Length / 1KB)
+}

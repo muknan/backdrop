@@ -1,0 +1,5 @@
+#include "resource.h"
+IDI_BACKDROP ICON "backdrop.ico"
+#define NAME "Backdrop (video)"
+#define FILE "Backdrop Player.exe"
+#include "version.rc.h"
