@@ -1,17 +1,17 @@
 // Backdrop: the small part that always runs. It holds no video code at all: it knows when the desktop can be seen, starts
-// and ends players, and keeps a still picture on the desktop while no player runs. Woken only by Windows, never polling.
+// and ends players, keeps a still picture on the desktop while no player runs, remembers what plays and how it looks, and
+// has lighter copies made. Woken only by Windows, never polling.
 //
-//   Backdrop.exe [play <video> | choose | pause | resume | toggle | off | on | set <name> <value> | exit]
+//   Backdrop.exe [start | play <file> | next | prev | pause | resume | toggle | off | on | set <name> <value> | exit]
 //
-// A second start passes its words to the one already running; without words it opens the menu where the pointer is.
+// Without words it opens the window; "start" doesn't. A second start passes its words to the one already running.
 #include "common.h"
 #include <shellapi.h>
 #include <commctrl.h>
-#include <commdlg.h>
-#include <shlobj.h>
 #include <dwmapi.h>
 #include <wtsapi32.h>
 #include <map>
+#include <set>
 #include <memory>
 #include "resource.h"
 
@@ -21,14 +21,27 @@ namespace {
 std::wstring Env(const wchar_t* n, const wchar_t* d) { wchar_t b[512]; DWORD k = GetEnvironmentVariable(n, b, 512); return k && k < 512 ? b : d; }
 const std::wstring kClass = Env(L"BACKDROP_NAME", L"BackdropController"), kDesk = Env(L"BACKDROP_TEST_DESKTOP", L"");
 const UINT kPark = (UINT)_wtoi(Env(L"BACKDROP_PARK_MS", L"60000").c_str());        // covered this long: the video process ends
-constexpr UINT kSettle = 120, kGiveUp = 10000;
-constexpr UINT WM_TRAY = WM_APP + 1, WM_LOOK = WM_APP + 2, WM_ASK = WM_APP + 3;    // WM_ASK: how things stand, for the tests and the window
-enum Timer : UINT_PTR { T_LOOK = 1, T_PARK, T_FADE, T_DESK, T_SLOW, T_RETRY, T_SURE };
+const UINT kCopy = (UINT)_wtoi(Env(L"BACKDROP_COPY_MS", L"3000").c_str());         // on the desktop this long: a lighter copy is made. 0 = never
+constexpr UINT kSettle = 120, kRest = 1500; const UINT kGiveUp = (UINT)_wtoi(Env(L"BACKDROP_GIVEUP_MS", L"15000").c_str());          // no picture by then: once more, and then it is given up
+constexpr UINT WM_TRAY = WM_APP + 1, WM_ASK = WM_APP + 3;                           // WM_ASK: how things stand, for the tests
+enum Timer : UINT_PTR { T_LOOK = 1, T_PARK, T_FADE, T_DESK, T_SLOW, T_RETRY, T_SURE, T_SAVE, T_COPY, T_REST, T_SWAP };
 
-HWND g_me; HINSTANCE g_inst; HANDLE g_job; UINT g_shellHook, g_taskbarCreated; NOTIFYICONDATA g_tray{};
-std::wstring g_dir, g_file; std::map<std::string, std::string> g_set;             // the wallpaper and its settings
-bool g_on = true, g_userPaused = false, g_locked = false, g_dark = false, g_saver = false, g_away = false, g_asleep = false, g_restarting = false;
-std::wstring g_trouble; int g_crashes = 0; ULONGLONG g_firstCrash = 0;
+struct Paper { std::wstring id, title, file; };
+using Settings = std::map<std::string, std::string>;
+struct Rule { std::wstring exe, name; bool front = false, mute = false; };          // while this program is open (or in front): stop, or only be quiet
+
+HWND g_me, g_window; HINSTANCE g_inst; HANDLE g_job; UINT g_shellHook, g_taskbarCreated; NOTIFYICONDATA g_tray{}; bool g_told = false;
+std::wstring g_dir; Paper g_now; std::vector<Paper> g_past;                         // what plays, and what this desktop showed before
+Settings g_set; std::map<std::string, Settings> g_papers; std::map<std::string, int> g_used; std::vector<Rule> g_rules;
+bool g_on = true, g_userPaused = false, g_locked = false, g_dark = false, g_saver = false, g_battery = false, g_away = false, g_asleep = false, g_otherApp = false, g_mute = false, g_game = false; std::wstring g_stopFor;
+std::wstring g_trouble; int g_crashes = 0; ULONGLONG g_firstCrash = 0; std::set<std::wstring> g_bad; Paper g_failed; bool g_failedSlow = false; std::wstring g_slow; int g_fails = 0;
+
+/* ---------- the app's settings and how they start out ---------- */
+const Settings kDefault{{"theme", "windows"}, {"fps", "30"}, {"change", "fade"}, {"away", "play"}, {"battery", "saver"}, {"sound", "0"}, {"volume", "40"}, {"quiet", "1"}, {"limit", "10"}, {"mature", "0"},
+  {"key.next", "Ctrl + Alt + Right"}, {"key.prev", "Ctrl + Alt + Left"}, {"key.pause", "Ctrl + Alt + Space"}, {"key.open", "Ctrl + Alt + B"}, {"key.mute", ""}, {"key.onoff", ""}};
+std::string Get(const std::string& k) { auto i = g_set.find(k); if (i != g_set.end()) return i->second; auto d = kDefault.find(k); return d == kDefault.end() ? "" : d->second; }
+const Settings& Own(const std::wstring& id) { static const Settings none; auto i = g_papers.find(Narrow(id)); return i == g_papers.end() ? none : i->second; }
+double Num(const Settings& s, const char* k, double d) { auto i = s.find(k); return i == s.end() ? d : atof(i->second.c_str()); }
 
 void Log(const wchar_t* f, ...) {                                                  // kept small: one file, started again at 256 KB
   wchar_t b[1024]; va_list a; va_start(a, f); _vsnwprintf_s(b, _TRUNCATE, f, a); va_end(a);
@@ -37,46 +50,35 @@ void Log(const wchar_t* f, ...) {                                               
   LARGE_INTEGER s; GetFileSizeEx(h, &s); if (s.QuadPart > 256 * 1024) { SetFilePointer(h, 0, nullptr, FILE_BEGIN); SetEndOfFile(h); } else SetFilePointer(h, 0, nullptr, FILE_END);
   DWORD w; WriteFile(h, line, (DWORD)n, &w, nullptr); CloseHandle(h);
 }
-void Save() {
-  std::string s = "file\t" + Narrow(g_file) + "\non\t" + (g_on ? "1" : "0") + "\n"; for (auto& [k, v] : g_set) s += k + "\t" + v + "\n";
-  std::wstring to = g_dir + L"\\state.txt", tmp = to + L".new"; HANDLE h = CreateFile(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); if (h == INVALID_HANDLE_VALUE) return;
-  DWORD w; BOOL ok = WriteFile(h, s.data(), (DWORD)s.size(), &w, nullptr); CloseHandle(h); if (ok) MoveFileEx(tmp.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING);
+bool Exists(const std::wstring& f) { DWORD a = GetFileAttributes(f.c_str()); return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY); }
+std::string ReadAll(const std::wstring& f) {
+  std::string s; HANDLE h = CreateFile(f.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); if (h == INVALID_HANDLE_VALUE) return s;
+  LARGE_INTEGER z{}; GetFileSizeEx(h, &z); s.resize((size_t)std::min<LONGLONG>(z.QuadPart, 4 << 20)); DWORD n = 0; if (!ReadFile(h, s.data(), (DWORD)s.size(), &n, nullptr)) n = 0; s.resize(n); CloseHandle(h); return s;
 }
-void Load() {
-  HANDLE h = CreateFile((g_dir + L"\\state.txt").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); if (h == INVALID_HANDLE_VALUE) return;
-  std::string s(16384, 0); DWORD n = 0; if (!ReadFile(h, s.data(), 16384, &n, nullptr)) n = 0; s.resize(n); CloseHandle(h);
-  for (size_t i = 0; i < s.size();) { size_t e = s.find('\n', i); if (e == std::string::npos) e = s.size(); std::string l = s.substr(i, e - i); i = e + 1; size_t t = l.find('\t'); if (t == std::string::npos) continue;
-    std::string k = l.substr(0, t), v = l.substr(t + 1); if (k == "file") g_file = Widen(v); else if (k == "on") g_on = v != "0"; else g_set[k] = v; }
+void WriteAll(const std::wstring& to, const std::string& s) {                      // never half a file, whatever happens
+  std::wstring tmp = to + L".new"; HANDLE h = CreateFile(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); if (h == INVALID_HANDLE_VALUE) return;
+  DWORD w; BOOL ok = WriteFile(h, s.data(), (DWORD)s.size(), &w, nullptr) && w == s.size(); CloseHandle(h); if (ok) MoveFileEx(tmp.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING); else DeleteFile(tmp.c_str());
 }
+std::vector<std::string> Split(const std::string& s, char by) { std::vector<std::string> o; size_t a = 0; for (size_t b; (b = s.find(by, a)) != std::string::npos; a = b + 1) o.push_back(s.substr(a, b - a)); o.push_back(s.substr(a)); return o; }
+std::string Line(const Paper& p) { return Narrow(p.id) + "\t" + Narrow(p.file) + "\t" + Narrow(p.title); }
+Paper Unline(const std::vector<std::string>& c, size_t i) { return c.size() > i + 2 ? Paper{Widen(c[i]), Widen(c[i + 2]), Widen(c[i + 1])} : Paper{}; }
+std::string Pairs(const Settings& s) { std::string o; for (auto& [k, v] : s) o += (o.empty() ? "" : ";") + k + "=" + v; return o; }
+Settings Unpairs(const std::string& s) { Settings o; for (auto& p : Split(s, ';')) { size_t e = p.find('='); if (e != std::string::npos && e) o[p.substr(0, e)] = p.substr(e + 1); } return o; }
+Rule ToRule(const std::vector<std::string>& c, size_t i) { return c.size() > i + 3 ? Rule{Widen(c[i]), Widen(c[i + 1]), c[i + 2] == "front", c[i + 3] == "mute"} : Rule{}; }
+std::string Line(const Rule& r) { return Narrow(r.exe) + "\t" + Narrow(r.name) + "\t" + (r.front ? "front" : "open") + "\t" + (r.mute ? "mute" : "stop"); }
 
-/* ---------- the videos Wallpaper Engine has already downloaded: only read, only when the menu opens ---------- */
-struct Paper { std::wstring title, file; };
-std::string ReadAll(const std::wstring& f, DWORD most) {
-  std::string s; HANDLE h = CreateFile(f.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr); if (h == INVALID_HANDLE_VALUE) return s;
-  LARGE_INTEGER z{}; GetFileSizeEx(h, &z); s.resize((size_t)std::min<LONGLONG>(z.QuadPart, most)); DWORD n = 0; if (!ReadFile(h, s.data(), (DWORD)s.size(), &n, nullptr)) n = 0; s.resize(n); CloseHandle(h); return s;
+void Save() {
+  KillTimer(g_me, T_SAVE); std::string s = "now\t" + Line(g_now) + "\non\t" + (g_on ? "1" : "0") + "\n"; for (auto& [k, v] : g_set) s += "set\t" + k + "\t" + v + "\n";
+  for (auto& [k, v] : g_papers) if (!v.empty()) s += "paper\t" + k + "\t" + Pairs(v) + "\n"; for (auto& [k, v] : g_used) s += "used\t" + k + "\t" + std::to_string(v) + "\n"; for (auto& r : g_rules) s += "rule\t" + Line(r) + "\n"; for (auto& p : g_past) s += "past\t" + Line(p) + "\n";
+  WriteAll(g_dir + L"\\state.txt", s);
 }
-std::string Text(const std::string& s, size_t& i) {                                 // a quoted text; i starts on its first quote and ends after its last
-  std::string o; for (i++; i < s.size() && s[i] != '"'; i++) { if (s[i] != '\\' || i + 1 >= s.size()) { o += s[i]; continue; }
-    char c = s[++i]; if (c != 'u') { o += c == 'n' || c == 't' || c == 'r' ? ' ' : c; continue; }
-    std::wstring w; for (i--; i + 5 < s.size() && s[i] == '\\' && s[i + 1] == 'u'; i += 6) w += (wchar_t)strtoul(s.substr(i + 2, 4).c_str(), nullptr, 16); i--; o += Narrow(w); }
-  i++; return o;
-}
-std::map<std::string, std::string> Top(const std::string& s) {                      // the outermost names of a JSON file that hold a text
-  std::map<std::string, std::string> r; int depth = 0; std::string key; bool value = false;
-  for (size_t i = 0; i < s.size();) { char c = s[i]; if (c == '"') { std::string t = Text(s, i); if (depth == 1) { if (value) r[key] = t; else key = t; } continue; }
-    if (c == '{' || c == '[') depth++; else if (c == '}' || c == ']') depth--; if (depth == 1) { if (c == ':') value = true; else if (c == ',') value = false; } i++; }
-  return r;
-}
-std::vector<Paper> Library() {
-  std::vector<Paper> all; if (!kDesk.empty()) return all; wchar_t steam[MAX_PATH]{}; DWORD n = sizeof steam; if (RegGetValue(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", RRF_RT_REG_SZ, nullptr, steam, &n)) return all;
-  std::string v = ReadAll(std::wstring(steam) + L"\\steamapps\\libraryfolders.vdf", 1 << 20); std::vector<std::wstring> roots; for (size_t i = 0; (i = v.find("\"path\"", i)) != std::string::npos;) { i = v.find('"', i + 6); if (i == std::string::npos) break; roots.push_back(Widen(Text(v, i))); }
-  if (roots.empty()) roots.push_back(steam);
-  for (auto& r : roots) for (const wchar_t* part : {L"\\steamapps\\workshop\\content\\431960\\", L"\\steamapps\\common\\wallpaper_engine\\projects\\myprojects\\"}) {
-    WIN32_FIND_DATA d; HANDLE h = FindFirstFile((r + part + L"*").c_str(), &d); if (h == INVALID_HANDLE_VALUE) continue;
-    do { if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || d.cFileName[0] == L'.') continue; std::wstring at = r + part + d.cFileName + L"\\"; auto j = Top(ReadAll(at + L"project.json", 1 << 20)); if (_stricmp(j["type"].c_str(), "video") || j["file"].empty()) continue;
-      std::wstring f = at + Widen(j["file"]); std::replace(f.begin(), f.end(), L'/', L'\\'); all.push_back({j["title"].empty() ? Widen(j["file"]) : Widen(j["title"]), f}); } while (FindNextFile(h, &d)); FindClose(h);
-  }
-  std::sort(all.begin(), all.end(), [](auto& a, auto& b) { return CompareStringEx(LOCALE_NAME_USER_DEFAULT, LINGUISTIC_IGNORECASE | SORT_DIGITSASNUMBERS, a.title.c_str(), -1, b.title.c_str(), -1, nullptr, nullptr, 0) == CSTR_LESS_THAN; }); return all;
+void SaveSoon() { SetTimer(g_me, T_SAVE, 400, nullptr); }
+void Load() {
+  for (auto& l : Split(ReadAll(g_dir + L"\\state.txt"), '\n')) { auto c = Split(l, '\t'); if (c.size() < 2) continue; const std::string& k = c[0];
+    if (k == "now") g_now = Unline(c, 1); else if (k == "on") g_on = c[1] != "0"; else if (k == "set" && c.size() > 2) g_set[c[1]] = c[2]; else if (k == "paper" && c.size() > 2) g_papers[c[1]] = Unpairs(c[2]); else if (k == "used" && c.size() > 2) g_used[c[1]] = atoi(c[2].c_str());
+    else if (k == "rule") { Rule r = ToRule(c, 1); if (!r.exe.empty()) g_rules.push_back(r); } else if (k == "past") { Paper p = Unline(c, 1); if (!p.file.empty()) g_past.push_back(p); }
+    else if (k == "file") { g_now.file = Widen(c[1]); size_t a = g_now.file.rfind(L'\\') + 1; g_now.id = L"f" + Hash(g_now.file); g_now.title = g_now.file.substr(a, g_now.file.rfind(L'.') - a); } }                      // written by version 0.2
+  if (g_now.file.empty()) g_now = {};
 }
 
 /* ---------- where wallpapers go: a layer Windows keeps between the desktop picture and the icons ---------- */
@@ -91,34 +93,58 @@ bool IsDesk(HWND h) { wchar_t c[64]; GetClassName(h, c, 64); if (!kDesk.empty())
 
 /* ---------- one player process ---------- */
 struct Player {
-  WORD id = 0; HANDLE proc = nullptr, pipe = nullptr; HWND wnd = nullptr; bool shown = false, quitting = false, paused = false; ULONGLONG since = GetTickCount64(); std::wstring file;
+  WORD id = 0; HANDLE proc = nullptr, pipe = nullptr; HWND wnd = nullptr; bool shown = false, quitting = false, paused = false; ULONGLONG since = GetTickCount64(); std::wstring file; Paper of; Settings said;       // file: what it plays, which can be the lighter copy
   ~Player() { if (pipe) CloseHandle(pipe); if (proc) { if (WaitForSingleObject(proc, 0) == WAIT_TIMEOUT) TerminateProcess(proc, 1); CloseHandle(proc); } }
   void Say(const std::string& k, const std::string& v = "") { std::string l = k + "\t" + v + "\n"; DWORD n; if (pipe) WriteFile(pipe, l.data(), (DWORD)l.size(), &n, nullptr); }
+  bool Set(const std::string& k, const std::string& v) { auto i = said.find(k); if (i != said.end() && i->second == v) return false; said[k] = v; Say(k, v); return true; }
   void Quit() { if (quitting) return; quitting = true; since = GetTickCount64(); Say("quit"); SetTimer(g_me, T_SLOW, 2500, nullptr); }
 };
 struct Screen {
-  std::wstring name; RECT rc{}; HWND still = nullptr; HANDLE stillMem = nullptr; std::unique_ptr<Player> now, next; std::vector<std::unique_ptr<Player>> leaving; std::wstring atFile; long long at = 0; bool covered = false; ULONGLONG fadeDone = 0;
+  std::wstring name; RECT rc{}; HWND still = nullptr; HANDLE stillMem = nullptr; std::unique_ptr<Player> now, next; std::vector<std::unique_ptr<Player>> leaving; bool covered = false; ULONGLONG fadeDone = 0;
+  std::wstring atFile; long long at = 0; ULONGLONG atTick = 0; bool asked = false, swap = false, redo = false;       // where to carry on: in this original, at this moment. swap: the same wallpaper from another file
 };
 std::vector<std::unique_ptr<Screen>> g_screens; WORD g_ids = 0;
 
+/* ---------- lighter copies: which file to play for a wallpaper ---------- */
+struct { HANDLE proc = nullptr; Paper of; std::wstring out; int pct = 0; WPARAM id = 0; bool dropped = false; } g_copy; std::map<std::wstring, int> g_copyFails; std::wstring g_light; bool g_big = false;
+std::wstring Copies() { return g_dir + L"\\Copies\\"; }
+std::wstring CopyName(const std::wstring& file) {                                  // empty: the original isn't there any more
+  std::wstring st = Stamp(file); long w = 0, h = 0; if (st.empty()) return L""; for (auto& s : g_screens) { w = std::max(w, s->rc.right - s->rc.left); h = std::max(h, s->rc.bottom - s->rc.top); }
+  wchar_t b[96]; swprintf_s(b, L"%s-%s-%ldx%ld-%s", Hash(file).c_str(), st.c_str(), w, h, Widen(Get("fps")).c_str()); return Copies() + b;
+}
+std::wstring LightOf(const std::wstring& file) {
+  if (file.empty() || IsPicture(file)) return L""; std::wstring n = CopyName(file); if (!n.empty()) return Exists(n + L".mp4") ? n + L".mp4" : L"";
+  WIN32_FIND_DATA d; HANDLE h = FindFirstFile((Copies() + Hash(file) + L"-*.mp4").c_str(), &d); if (h == INVALID_HANDLE_VALUE) return L""; FindClose(h); return Copies() + d.cFileName;      // Steam removed it: its copy still plays
+}
+void Fresh(bool used = false) {                                                    // look again at what there is to play
+  g_light = LightOf(g_now.file); g_big = Num(Own(g_now.id), "zoom", 100) > 130 && Exists(g_now.file);          // zoomed in this far, the original is sharper
+  if (used && !g_light.empty()) { HANDLE h = CreateFile(g_light.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr); if (h != INVALID_HANDLE_VALUE) { FILETIME t; GetSystemTimeAsFileTime(&t); SetFileTime(h, nullptr, nullptr, &t); CloseHandle(h); } }       // the ones used least go first
+}
+const std::wstring& Source() { return g_light.empty() || g_big ? g_now.file : g_light; }
+
+/* ---------- how the wallpaper looks, as the player wants to hear it ---------- */
+Settings Dressed(bool first) {
+  const Settings& p = Own(g_now.id); auto t = [&](const char* k, const char* d) { auto i = p.find(k); return i == p.end() ? std::string(d) : i->second; };
+  Settings o{{"fit", t("fit", "fill")}, {"zoom", t("zoom", "100")}, {"x", t("x", "50")}, {"y", t("y", "50")}, {"flip", t("flip", "0")}, {"speed", t("speed", "100")}, {"quiet", Get("quiet")}}; std::string look = t("look", ""); char b[48];
+  for (auto [k, n] : {std::pair{"b", "brightness"}, {"c", "contrast"}, {"s", "saturate"}}) if (double v = Num(p, k, 100); v != 100) { sprintf_s(b, " %s(%g)", n, v / 100); look += b; }
+  if (double v = Num(p, "h", 0); v != 0) { sprintf_s(b, " hue-rotate(%gdeg)", v); look += b; } o["look"] = look;
+  sprintf_s(b, "%g", first && Get("sound") == "1" && !g_mute ? atof(Get("volume").c_str()) * Num(p, "vol", 100) / 100 : 0.); o["vol"] = b; return o;           // two screens, one sound
+}
+
 std::unique_ptr<Player> Start(Screen& s) {
-  bool resume = s.atFile == g_file;                                                // the still on the desktop is this video's: carry on from there
+  bool resume = s.atFile == g_now.file;                                            // the still on the desktop is this video's, or it changes to its lighter copy: carry on from there
   HWND desk = Desk(); if (!desk) { Log(L"no desktop layer"); return nullptr; }
   wchar_t exe[MAX_PATH * 2]; GetModuleFileName(nullptr, exe, _countof(exe)); std::wstring path = exe; path = path.substr(0, path.rfind(L'\\') + 1) + L"Backdrop Player.exe";
   POINT o{s.rc.left, s.rc.top}; ScreenToClient(desk, &o);
-  auto p = std::make_unique<Player>(); p->id = ++g_ids; p->file = g_file;
+  auto p = std::make_unique<Player>(); p->id = ++g_ids; p->file = Source(); p->of = g_now;
   wchar_t args[1200]; swprintf_s(args, L"\"%s\" %llu %ld,%ld,%ld,%ld %llu %u", path.c_str(), (UINT64)desk, o.x, o.y, s.rc.right - s.rc.left, s.rc.bottom - s.rc.top, (UINT64)g_me, p->id);
   SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE}; HANDLE rd; if (!CreatePipe(&rd, &p->pipe, &sa, 16384)) return nullptr; SetHandleInformation(p->pipe, HANDLE_FLAG_INHERIT, 0);
   DWORD never = PIPE_NOWAIT; SetNamedPipeHandleState(p->pipe, &never, nullptr, nullptr);          // a stuck player must never hold this process up
-  // hand over that one handle and nothing else
-  SIZE_T n = 0; InitializeProcThreadAttributeList(nullptr, 1, 0, &n); std::vector<BYTE> mem(n); auto list = (LPPROC_THREAD_ATTRIBUTE_LIST)mem.data(); InitializeProcThreadAttributeList(list, 1, 0, &n); UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &rd, sizeof rd, nullptr, nullptr);
-  STARTUPINFOEX si{}; si.StartupInfo.cb = sizeof si; si.StartupInfo.dwFlags = STARTF_USESTDHANDLES | STARTF_FORCEOFFFEEDBACK; si.StartupInfo.hStdInput = rd; si.lpAttributeList = list; PROCESS_INFORMATION pi{};
-  BOOL ok = CreateProcess(path.c_str(), args, nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED, nullptr, nullptr, &si.StartupInfo, &pi); DWORD err = GetLastError(); DeleteProcThreadAttributeList(list); CloseHandle(rd);
-  if (!ok) { Log(L"the player could not start (%lu)", err); return nullptr; }
-  AssignProcessToJobObject(g_job, pi.hProcess); ResumeThread(pi.hThread); CloseHandle(pi.hThread); p->proc = pi.hProcess;
-  p->Say("open", Narrow(g_file)); for (auto& [k, v] : g_set) if (k != "enter") p->Say(k, v);
-  if (resume) p->Say("at", std::to_string(s.at)); p->Say("enter", resume && s.still ? "fade 200" : g_set.count("enter") ? g_set["enter"] : "fade 350"); p->Say("go");
-  SetTimer(g_me, T_SLOW, 1000, nullptr); return p;
+  p->proc = Spawn(path, args, g_job, rd); DWORD err = GetLastError(); CloseHandle(rd); if (!p->proc) { Log(L"the player could not start (%lu)", err); return nullptr; } if (ULONGLONG t = GetTickCount64() - p->since; t > 1000) Log(L"Windows needed %llu ms to start the player", t);
+  p->Say("open", Narrow(p->file)); for (auto& [k, v] : Dressed(g_screens.empty() || g_screens[0].get() == &s)) p->Set(k, v);
+  if (resume) p->Say("at", std::to_string(s.at + (s.swap ? (long long)((GetTickCount64() - s.atTick + 450) * Num(Own(g_now.id), "speed", 100) / 100) : 0)));        // the new one needs about that long to get ready
+  std::string change = Get("change"); p->Say("enter", resume && (s.still || s.swap) ? s.swap ? "fade 400" : "fade 200" : g_set.count("enter") ? g_set["enter"] : change == "slow" ? "fade 2200" : change == "slide" ? "slide 650" : change == "none" ? "none" : "fade 700"); p->Say("go");
+  s.swap = false; SetTimer(g_me, T_SLOW, 1000, nullptr); return p;
 }
 
 /* ---------- the still picture: Windows keeps it, this process doesn't ---------- */
@@ -163,16 +189,19 @@ bool Covered(const RECT& area) {
 
 /* ---------- what should be happening, and making it so ---------- */
 bool Quiet() { return g_locked || g_dark || g_away || g_asleep; }                  // nobody can see any screen
-bool Wanted(const Screen& s) { return g_on && !g_file.empty() && g_trouble.empty() && !g_userPaused && !g_saver && !s.covered && !Quiet(); }
-void Tray();
+bool Saving() { std::string b = Get("battery"); return (g_saver && b != "play") || (g_battery && b == "always"); }
+bool Wanted(const Screen& s) { return g_on && !g_now.file.empty() && g_trouble.empty() && !g_userPaused && !Saving() && !g_otherApp && g_stopFor.empty() && !s.covered && !Quiet(); }
+bool Resting(const Screen& s) { return s.still && s.atFile == g_now.file && IsPicture(g_now.file); }          // a picture needs nothing running once it is there
+void Tray(); void CopySoon();
 void Settle() {
-  bool park = false;
+  bool park = false, moving = false; const std::wstring src = Source(); for (auto& p : g_screens) for (auto* q : {&p->now, &p->next}) if (*q && (*q)->of.file == g_now.file) (*q)->of = g_now;       // the same video under another name (his own version of it)
   for (auto& p : g_screens) { Screen& s = *p;
-    if (!g_on || g_file.empty()) { for (auto* q : {&s.now, &s.next}) if (*q) { (*q)->Quit(); s.leaving.push_back(std::move(*q)); } DropStill(s); s.atFile.clear(); if (s.stillMem) { CloseHandle(s.stillMem); s.stillMem = nullptr; } continue; }
-    bool want = Wanted(s), other = s.now && s.now->file != g_file;
+    if (!g_on || g_now.file.empty()) { for (auto* q : {&s.now, &s.next}) if (*q) { (*q)->Quit(); s.leaving.push_back(std::move(*q)); } DropStill(s); s.atFile.clear(); s.asked = s.swap = false; if (s.stillMem) { CloseHandle(s.stillMem); s.stillMem = nullptr; } continue; }
+    bool want = Wanted(s), other = s.now && s.now->file != src; moving |= want && !Resting(s);
     if (want) {
-      if (s.next && s.next->file != g_file && !s.next->shown) { s.next->Quit(); s.leaving.push_back(std::move(s.next)); }   // another one was chosen meanwhile: the last one wins, after any fade already running
-      if (!s.next && (!s.now || s.now->quitting || other)) { s.next = Start(s); if (!s.next && !Desk()) SetTimer(g_me, T_DESK, 500, nullptr); }
+      if (s.next && s.next->file != src && !s.next->shown) { s.next->Quit(); s.leaving.push_back(std::move(s.next)); }     // another one was chosen meanwhile: the last one wins, after any fade already running
+      if (!s.next && other && s.now->of.file == g_now.file && s.now->shown && !s.now->quitting && !s.now->paused && !s.swap) { if (!s.asked) { s.asked = true; s.now->Say("where"); } }      // the same wallpaper from its lighter copy: first ask where it is
+      else if (!s.next && !Resting(s) && (!s.now || s.now->quitting || other)) { s.next = Start(s); if (!s.next && !Desk()) SetTimer(g_me, T_DESK, 500, nullptr); }
       if (s.now && !s.now->quitting && s.now->paused) { s.now->Say("play"); s.now->paused = false; }
     } else {
       if (s.now && !s.now->quitting) { if (!s.now->paused) { s.now->Say("pause"); s.now->paused = true; } if (Quiet()) Park(s); else park = true; }
@@ -180,8 +209,14 @@ void Settle() {
     }
   }
   if (park) SetTimer(g_me, T_PARK, kPark, nullptr); else KillTimer(g_me, T_PARK);
-  if (g_on && !g_file.empty() && !Quiet()) SetCoalescableTimer(g_me, T_SURE, 5000, nullptr, 2500); else KillTimer(g_me, T_SURE);      // should Windows ever miss telling us something, it is put right within seconds
-  Tray();
+  bool sure = g_on && !g_now.file.empty() && !Quiet() && (moving || !IsPicture(g_now.file)); if (sure) SetCoalescableTimer(g_me, T_SURE, 5000, nullptr, 2500); else KillTimer(g_me, T_SURE);      // should Windows ever miss telling us something, it is put right within seconds
+  CopySoon(); Tray();
+}
+void Dress() {                                                                     // tell the players what changed about the looks or the sound
+  bool photo = IsPicture(g_now.file), again = false;
+  for (auto& p : g_screens) { Screen& s = *p; auto want = Dressed(p == g_screens[0]); bool any = false; for (auto* q : {&s.now, &s.next}) if (*q && !(*q)->quitting && (*q)->of.id == g_now.id) for (auto& [k, v] : want) any |= (*q)->Set(k, v) && k != "vol" && k != "quiet";
+    if (photo && any) { s.redo = s.stillMem != nullptr; SetTimer(g_me, T_REST, kRest, nullptr); } if (Resting(s) && !s.now && !s.next) { s.atFile.clear(); again = true; } }                 // its picture was already resting: draw it anew
+  if (again) Settle();
 }
 HWINEVENTHOOK g_moves; DWORD g_movesThread;
 void CALLBACK OnEvent(HWINEVENTHOOK, DWORD ev, HWND h, LONG obj, LONG child, DWORD, DWORD);
@@ -196,11 +231,22 @@ void CALLBACK OnEvent(HWINEVENTHOOK, DWORD ev, HWND h, LONG obj, LONG child, DWO
   if (ev == EVENT_SYSTEM_FOREGROUND) Watch(h); else if (ev == EVENT_OBJECT_LOCATIONCHANGE && GetAncestor(h, GA_ROOT) != h) return;
   LookSoon();
 }
+bool TaskbarOrDesk(HWND h) { if (!h || IsDesk(h)) return true; wchar_t c[64]; GetClassName(h, c, 64); return !wcscmp(c, L"Shell_TrayWnd") || !wcscmp(c, L"Shell_SecondaryTrayWnd") || !wcscmp(c, L"Windows.UI.Core.CoreWindow") || !wcscmp(c, L"XamlExplorerHostIslandWindow") || !wcscmp(c, L"TopLevelWindowForOverflowXamlIsland"); }
+std::wstring ExeOf(HWND h) { DWORD pid = 0, n = MAX_PATH; GetWindowThreadProcessId(h, &pid); wchar_t b[MAX_PATH]{}; if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) { if (!QueryFullProcessImageName(p, 0, b, &n)) b[0] = 0; CloseHandle(p); } std::wstring s = b; return s.substr(s.rfind(L'\\') + 1); }
+void Rules(HWND front) {                                                           // which rules hold right now
+  g_stopFor.clear(); g_mute = false; if (g_rules.empty()) return; std::vector<std::wstring> open; std::wstring first = front ? ExeOf(front) : L"";
+  EnumWindows([](HWND h, LPARAM l) -> BOOL { DWORD c = 0; if (IsWindowVisible(h) && !GetWindow(h, GW_OWNER) && !(GetWindowLongPtr(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) && (FAILED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &c, sizeof c)) || !c || c == DWM_CLOAKED_SHELL)) ((std::vector<std::wstring>*)l)->push_back(ExeOf(h)); return TRUE; }, (LPARAM)&open);
+  for (auto& r : g_rules) { bool holds = r.front ? !_wcsicmp(first.c_str(), r.exe.c_str()) : std::any_of(open.begin(), open.end(), [&](auto& e) { return !_wcsicmp(e.c_str(), r.exe.c_str()); }); if (!holds) continue; if (r.mute) g_mute = true; else if (g_stopFor.empty()) g_stopFor = r.name; }
+}
+void DropCopy() { if (g_copy.proc && !g_copy.dropped) { g_copy.dropped = true; TerminateProcess(g_copy.proc, 1); } }
 void Look() {
-  g_looking = false; g_looks++; KillTimer(g_me, T_LOOK); bool changed = false; Watch(GetForegroundWindow());
+  g_looking = false; g_looks++; KillTimer(g_me, T_LOOK); bool changed = false, any = false; HWND front = GetForegroundWindow(); Watch(front);
   std::vector<RECT> bars; RECT b; if (kDesk.empty()) { if (GetWindowRect(FindWindow(L"Shell_TrayWnd", nullptr), &b)) bars.push_back(b); for (HWND t = nullptr; (t = FindWindowEx(nullptr, t, L"Shell_SecondaryTrayWnd", nullptr)) != nullptr;) if (GetWindowRect(t, &b)) bars.push_back(b); }
   for (auto& p : g_screens) { RECT a = p->rc, i; for (auto& t : bars) if (IntersectRect(&i, &a, &t) && t.bottom - t.top < 200) SubtractRect(&a, &a, &t);        // the taskbar isn't desktop
-    bool c = Covered(a); if (c != p->covered) { p->covered = c; changed = true; Log(L"desktop %s", c ? L"covered" : L"visible"); } }
+    bool c = Covered(a); any |= c; if (c != p->covered) { p->covered = c; changed = true; Log(L"desktop %s", c ? L"covered" : L"visible"); } }
+  bool app = Get("away") == "pause" && !TaskbarOrDesk(front) && !IsIconic(front) && front != g_window && front != g_me; if (app != g_otherApp) { g_otherApp = app; changed = true; }
+  std::wstring was = g_stopFor; bool mute = g_mute; Rules(front); if (was != g_stopFor) { changed = true; Log(g_stopFor.empty() ? L"no rule holds" : L"stopped by a rule"); } if (mute != g_mute) Dress();
+  QUERY_USER_NOTIFICATION_STATE q = QUNS_ACCEPTS_NOTIFICATIONS; bool game = any && SUCCEEDED(SHQueryUserNotificationState(&q)) && (q == QUNS_RUNNING_D3D_FULL_SCREEN || q == QUNS_BUSY || q == QUNS_PRESENTATION_MODE); if (game != g_game) { g_game = game; changed = true; if (game) DropCopy(); }           // a game gets the whole PC
   if (changed) Settle();
 }
 
@@ -213,90 +259,188 @@ void Screens() {                                                                
     if (!EqualRect(&s->rc, &x.r)) { s->rc = x.r; for (auto* q : {&s->now, &s->next}) if (*q) { (*q)->Quit(); s->leaving.push_back(std::move(*q)); } DropStill(*s); }
     g_screens.push_back(std::move(s));
   }
-  for (auto& o : old) if (o) DropStill(*o);
+  for (auto& o : old) if (o) DropStill(*o); Fresh();
 }
 
-std::wstring NameOf(const std::wstring& file);
-void Say(const std::wstring& title, const std::wstring& text) { if (!g_tray.cbSize) return; auto n = g_tray; n.uFlags = NIF_INFO; n.dwInfoFlags = NIIF_NONE | NIIF_RESPECT_QUIET_TIME; wcsncpy_s(n.szInfoTitle, title.c_str(), _TRUNCATE); wcsncpy_s(n.szInfo, text.c_str(), _TRUNCATE); Shell_NotifyIcon(NIM_MODIFY, &n); }
-void Fail(Screen& s, const std::wstring& why) {                                    // the one that was playing stays; nothing is tried over and over
-  Log(L"can't play: %s", why.c_str()); bool kept = s.now && !s.now->quitting; if (g_trouble.empty()) Say(L"Can't play " + NameOf(g_file), L"Windows can't open this video." + std::wstring(kept ? L" Your last wallpaper is still on." : L"")); if (s.next) { s.next->Quit(); s.leaving.push_back(std::move(s.next)); }
-  if (kept) { g_file = s.now->file; Save(); } else g_trouble = why; Tray();
+void Say(const std::wstring& title, const std::wstring& text) { if (!g_tray.cbSize || (g_window && IsWindowVisible(g_window) && !IsIconic(g_window))) return; auto n = g_tray; n.uFlags = NIF_INFO; n.dwInfoFlags = NIIF_NONE | NIIF_RESPECT_QUIET_TIME; wcsncpy_s(n.szInfoTitle, title.c_str(), _TRUNCATE); wcsncpy_s(n.szInfo, text.c_str(), _TRUNCATE); Shell_NotifyIcon(NIM_MODIFY, &n); }        // the window says it itself
+void Fail(Screen& s, Player& q, const std::wstring& why, bool slow = false) {                         // the one that was playing stays; nothing is tried over and over
+  bool next = s.next.get() == &q, mine = q.of.file == g_now.file, copy = q.file != q.of.file; Paper of = q.of; Log(L"can't play: %s%s", why.c_str(), copy ? L" (the lighter copy)" : L""); std::wstring file = q.file;
+  q.Quit(); s.leaving.push_back(std::move(next ? s.next : s.now)); s.asked = s.swap = false; if (!mine) return;
+  if (copy) { TerminateProcess(s.leaving.back()->proc, 1); WaitForSingleObject(s.leaving.back()->proc, 500); DeleteFile(file.c_str()); g_copyFails[of.file]++; Fresh(); if (Exists(of.file)) return Settle(); }                // a damaged copy: back to the original
+  bool kept = next && s.now && !s.now->quitting && s.now->of.file != of.file; g_bad.insert(of.file); g_failed = of; g_failedSlow = slow; g_fails++; Say(L"Can't play " + of.title, (slow ? L"It took too long to start." : L"Windows can't open this file.") + std::wstring(kept ? L" Your last wallpaper is still on." : L""));
+  if (kept) { g_now = s.now->of; if (!g_past.empty() && g_past.back().file == g_now.file) g_past.pop_back(); Fresh(); SaveSoon(); Settle(); } else { g_trouble = why; Tray(); }
 }
 void OnPlayer(WPARAM w, LPARAM v) {
   WORD ev = LOWORD(w), id = HIWORD(w);
   for (auto& p : g_screens) { Screen& s = *p; Player* q = s.now && s.now->id == id ? s.now.get() : s.next && s.next->id == id ? s.next.get() : nullptr; if (!q || q->quitting) continue;
     if (ev == PE_WINDOW) q->wnd = (HWND)v;
-    else if (ev == PE_FAILED) { wchar_t b[80]; swprintf_s(b, L"this video can't be played (%08X)", (unsigned)v); if (q == s.now.get()) { s.now->quitting = true; s.leaving.push_back(std::move(s.now)); g_trouble = b; Log(L"stopped: %s", b); Tray(); } else Fail(s, b); }
-    else if (ev == PE_SHOWN) { q->shown = true; s.fadeDone = GetTickCount64() + v + 120; SetTimer(g_me, T_FADE, (UINT)v + 130, nullptr); Log(L"playing %s after %llu ms", q->file.substr(q->file.rfind(L'\\') + 1).c_str(), GetTickCount64() - q->since); }
+    else if (ev == PE_FAILED) { wchar_t b[80]; swprintf_s(b, L"this file can't be played (%08X)", (unsigned)v); return Fail(s, *q, b); }
+    else if (ev == PE_SHOWN) { q->shown = true; g_slow.clear(); s.fadeDone = GetTickCount64() + v + 120; SetTimer(g_me, T_FADE, (UINT)v + 130, nullptr); Log(L"playing %s after %llu ms", q->file.substr(q->file.rfind(L'\\') + 1).c_str(), GetTickCount64() - q->since); if (IsPicture(q->file)) SetTimer(g_me, T_REST, (UINT)v + kRest, nullptr); Tray(); }
+    else if (ev == PE_AT && q == s.now.get()) { s.asked = false; if (q->file == Source() || q->of.file != g_now.file) return; s.at = v; s.atFile = q->of.file; s.atTick = GetTickCount64(); s.swap = true; return Settle(); }
     else if (ev == PE_STILL && q == s.now.get()) {
-      s.at = v; s.atFile = q->file; if (!Wanted(s) && g_on) { ShowStill(s, q->wnd); s.now->Quit(); s.leaving.push_back(std::move(s.now)); Log(L"video process ended, still picture at %lld ms", s.at); }
+      bool old = s.redo; s.redo = false; if (old) SetTimer(g_me, T_REST, kRest, nullptr);                            // it was changed while the picture was being taken
+      else { s.at = v; s.atFile = q->of.file; if ((!Wanted(s) || IsPicture(q->file)) && g_on) { ShowStill(s, q->wnd); s.now->Quit(); s.leaving.push_back(std::move(s.now)); Log(L"video process ended, still picture at %lld ms", s.at); } }
       if (s.stillMem) { CloseHandle(s.stillMem); s.stillMem = nullptr; }
     } }
 }
 void Faded() {                                                                     // the new picture is fully there: what was under it can go
   KillTimer(g_me, T_FADE); ULONGLONG t = GetTickCount64();
   for (auto& p : g_screens) { Screen& s = *p; if (!s.next || !s.next->shown) continue; if (t < s.fadeDone) { SetTimer(g_me, T_FADE, (UINT)(s.fadeDone - t) + 10, nullptr); continue; }
-    if (s.now) { s.now->Quit(); s.leaving.push_back(std::move(s.now)); } s.now = std::move(s.next); DropStill(s); }
+    if (s.now) { s.now->Quit(); s.leaving.push_back(std::move(s.now)); } s.now = std::move(s.next); s.asked = false; DropStill(s); if (!IsPicture(s.now->file)) s.atFile.clear(); }
   Settle();
+}
+
+/* ---------- having lighter copies made ---------- */
+struct CopyFile { std::wstring name; ULONGLONG size, used; };
+std::vector<CopyFile> AllCopies() { std::vector<CopyFile> o; WIN32_FIND_DATA d; HANDLE h = FindFirstFile((Copies() + L"*").c_str(), &d); if (h == INVALID_HANDLE_VALUE) return o; do if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) o.push_back({d.cFileName, ((ULONGLONG)d.nFileSizeHigh << 32) + d.nFileSizeLow, ((ULONGLONG)d.ftLastWriteTime.dwHighDateTime << 32) + d.ftLastWriteTime.dwLowDateTime}); while (FindNextFile(h, &d)); FindClose(h); return o; }
+bool IsCopy(const std::wstring& n) { return n.size() > 4 && !_wcsicmp(n.c_str() + n.size() - 4, L".mp4") && n.find(L".part") == std::wstring::npos; }
+void Trim() {                                                                      // inside the limit he chose: the ones used least go first, never the one on the desktop
+  auto all = AllCopies(); std::sort(all.begin(), all.end(), [](auto& a, auto& b) { return a.used < b.used; }); ULONGLONG sum = 0, most = (ULONGLONG)(std::max(1., atof(Get("limit").c_str())) * 1073741824.); for (auto& c : all) sum += c.size;
+  for (auto& c : all) { if (sum <= most) break; if (!IsCopy(c.name) || Copies() + c.name == g_light) continue; if (DeleteFile((Copies() + c.name).c_str())) { sum -= c.size; Log(L"removed a lighter copy to stay inside the limit"); } }
+}
+bool CopyWanted() {
+  if (!kCopy || !g_on || g_now.file.empty() || !g_trouble.empty() || IsPicture(g_now.file) || !g_light.empty() || g_copy.proc || Quiet() || g_game || Saving() || g_bad.count(g_now.file)) return false;
+  auto f = g_copyFails.find(g_now.file); if (f != g_copyFails.end() && f->second > 1) return false; std::wstring n = CopyName(g_now.file); return !n.empty() && !Exists(n + L".none");
+}
+void CopySoon() { static std::wstring of; if (!CopyWanted()) { KillTimer(g_me, T_COPY); of.clear(); } else if (of != g_now.file) { of = g_now.file; SetTimer(g_me, T_COPY, kCopy, nullptr); } }
+void Copy() {
+  KillTimer(g_me, T_COPY); if (!CopyWanted()) return; std::wstring n = CopyName(g_now.file); CreateDirectory(Copies().c_str(), nullptr); long w = 0, h = 0; for (auto& s : g_screens) { w = std::max(w, s->rc.right - s->rc.left); h = std::max(h, s->rc.bottom - s->rc.top); }
+  wchar_t exe[MAX_PATH * 2]; GetModuleFileName(nullptr, exe, _countof(exe)); std::wstring path = exe; path = path.substr(0, path.rfind(L'\\') + 1) + L"Backdrop Copier.exe"; static WPARAM ids = 0;
+  std::wstring args = L"\"" + path + L"\" copy \"" + g_now.file + L"\" \"" + n + L".mp4\" " + std::to_wstring(w) + L" " + std::to_wstring(h) + L" " + Widen(Get("fps")) + L" " + std::to_wstring((UINT64)g_me) + L" " + std::to_wstring(++ids);
+  HANDLE proc = Spawn(path, args, g_job, nullptr, BELOW_NORMAL_PRIORITY_CLASS); if (!proc) { Log(L"the copier could not start (%lu)", GetLastError()); g_copyFails[g_now.file] = 9; return; }
+  g_copy = {proc, g_now, n, 0, ids, false}; Log(L"making a lighter copy"); Tray();
+}
+void Copied() {
+  DWORD code = 0; GetExitCodeProcess(g_copy.proc, &code); CloseHandle(g_copy.proc); g_copy.proc = nullptr; std::wstring f = g_copy.of.file; Log(L"lighter copy: %s", code == PX_OK ? L"ready" : code == PX_ENOUGH ? L"not needed" : g_copy.dropped ? L"stopped for now" : L"failed");
+  if (code == PX_ENOUGH) { HANDLE h = CreateFile((g_copy.out + L".none").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); if (h != INVALID_HANDLE_VALUE) CloseHandle(h); } else if (code != PX_OK) { DeleteFile((g_copy.out + L".mp4.part.mp4").c_str()); if (!g_copy.dropped) g_copyFails[f]++; }
+  else { std::wstring keep = g_copy.out.substr(g_copy.out.rfind(L'\\') + 1), stamp = keep.substr(0, keep.find(L'-', keep.find(L'-') + 1)), hash = Hash(f); for (auto& c : AllCopies()) if (c.name.starts_with(hash) && !c.name.starts_with(stamp)) DeleteFile((Copies() + c.name).c_str()); }     // the video itself was replaced: its old copies go
+  Fresh(true); Trim(); Settle();
 }
 void Gone() {                                                                      // some player process has ended
   bool again = false; MSG m; while (PeekMessage(&m, g_me, WM_BD_PLAYER, WM_BD_PLAYER, PM_REMOVE)) OnPlayer(m.wParam, m.lParam);             // its last words first
+  if (g_copy.proc && WaitForSingleObject(g_copy.proc, 0) == WAIT_OBJECT_0) Copied();
   for (auto& p : g_screens) { Screen& s = *p;
     std::erase_if(s.leaving, [](auto& q) { return WaitForSingleObject(q->proc, 0) == WAIT_OBJECT_0; });
     for (auto* q : {&s.now, &s.next}) if (*q && WaitForSingleObject((*q)->proc, 0) == WAIT_OBJECT_0) {
-      DWORD code = 0; GetExitCodeProcess((*q)->proc, &code); bool quitting = (*q)->quitting; q->reset(); if (s.stillMem) { CloseHandle(s.stillMem); s.stillMem = nullptr; } if (quitting || code == PX_BAD_FILE) continue;
+      DWORD code = 0; GetExitCodeProcess((*q)->proc, &code); bool quitting = (*q)->quitting; q->reset(); s.asked = s.swap = false; if (s.stillMem) { CloseHandle(s.stillMem); s.stillMem = nullptr; } if (quitting || code == PX_BAD_FILE) continue;
       if (code == PX_NO_WINDOW) { Log(L"the desktop layer went away"); DropStill(s); again = true; continue; }
       ULONGLONG t = GetTickCount64(); if (t - g_firstCrash > 60000) { g_firstCrash = t; g_crashes = 0; } g_crashes++; Log(L"the player ended by itself (%lu), time %d", code, g_crashes);
       if (g_crashes > 3) { g_trouble = L"the player keeps stopping"; Log(L"gave up"); Tray(); } else again = true;
     } }
   if (again) SetTimer(g_me, T_RETRY, 150 * std::max(1, g_crashes), nullptr);
-  bool idle = std::all_of(g_screens.begin(), g_screens.end(), [](auto& s) { return !s->now && !s->next && s->leaving.empty(); }); if (idle) SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);        // nothing to do for a while: Windows can have the memory
+  bool idle = !g_copy.proc && std::all_of(g_screens.begin(), g_screens.end(), [](auto& s) { return !s->now && !s->next && s->leaving.empty(); }); if (idle) SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);        // nothing to do for a while: Windows can have the memory
 }
 void Slow() {                                                                      // a player that doesn't answer is ended by force
   Gone(); bool more = false; ULONGLONG t = GetTickCount64();
   for (auto& p : g_screens) { Screen& s = *p; for (auto& q : s.leaving) { if (t - q->since > 2000) TerminateProcess(q->proc, 1); more = true; }
-    if (s.next && !s.next->shown) { if (t - s.next->since > kGiveUp) Fail(s, L"it took too long to start"); else more = true; } }
+    if (s.next && !s.next->shown) { bool late = t - s.next->since > kGiveUp; if (late && g_slow == s.next->file) Fail(s, *s.next, L"it took too long to start", true); else more = true;
+      if (late && s.next) { g_slow = s.next->file; Log(L"slow to start: once more"); s.next->Quit(); s.leaving.push_back(std::move(s.next)); s.asked = s.swap = false; SetTimer(g_me, T_RETRY, 50, nullptr); } } }          // a busy PC, or a graphics driver that hangs
   if (!more) KillTimer(g_me, T_SLOW);
 }
 
-/* ---------- tray ---------- */
-std::wstring NameOf(const std::wstring& f) { for (auto& w : Library()) if (!_wcsicmp(w.file.c_str(), f.c_str())) return w.title; size_t a = f.rfind(L'\\') + 1; return f.substr(a, f.rfind(L'.') - a); }
-std::wstring Title() { static std::wstring of, name; if (g_file.empty()) return L"No wallpaper chosen"; if (of != g_file) { of = g_file; name = NameOf(g_file); } return name; }
+/* ---------- choosing ---------- */
+bool Starting() {                                                                  // chosen and to be seen, but not on the desktop yet (perhaps the one before it is still fading in)
+  for (auto& p : g_screens) { Screen& s = *p; bool there = s.still && s.atFile == g_now.file; for (auto* q : {&s.now, &s.next}) there |= *q && (*q)->shown && (*q)->of.id == g_now.id; if (Wanted(s) && !there) return true; } return false;
+}
+void Again() { g_userPaused = false; g_trouble.clear(); g_crashes = 0; }
+void Play(Paper p, bool back = false) {                                            // one that is passed before it could be seen is no place to go back to
+  if (g_on && p.file == g_now.file && p.id == g_now.id && g_trouble.empty()) { g_userPaused = false; return Settle(); }          // already there: at most it was paused
+  if (!back && g_on && !g_now.file.empty() && p.id != g_now.id && !Starting()) { g_past.push_back(g_now); if (g_past.size() > 50) g_past.erase(g_past.begin()); }
+  g_now = std::move(p); g_on = true; Again(); g_bad.erase(g_now.file); g_used[Narrow(g_now.id)]++; g_copyFails.erase(g_now.file); Fresh(true); SaveSoon(); Settle(); Dress();
+}
+bool Playable(const Paper& p) { return !p.file.empty() && p.id != g_now.id && !g_bad.count(p.file) && (Exists(p.file) || !LightOf(p.file).empty()); }
+void Step(int d) {                                                                 // through the list he was last looking at in the window
+  std::vector<Paper> o; for (auto& l : Split(ReadAll(g_dir + L"\\order.txt"), '\n')) { Paper p = Unline(Split(l, '\t'), 0); if (!p.file.empty()) o.push_back(p); }
+  int n = (int)o.size(), at = d > 0 ? -1 : n; for (int i = 0; i < n; i++) if (o[i].id == g_now.id) at = i;
+  for (int k = 1; k <= n; k++) { Paper& p = o[(size_t)(((at + d * k) % n + n) % n)]; if (Playable(p)) return Play(p, d < 0); }
+}
+void Back() { while (!g_past.empty()) { Paper p = g_past.back(); g_past.pop_back(); if (Playable(p)) return Play(p, true); } Step(-1); }
+void Turn(bool on) { g_on = on; if (on) Again(); SaveSoon(); Settle(); }
+void Toggle() { if (!g_on || !g_trouble.empty()) Turn(true); else { g_userPaused = !g_userPaused; Settle(); } }
+
+/* ---------- shortcuts that work in any program ---------- */
+const char* kKeys[] = {"next", "prev", "pause", "open", "mute", "onoff"}; std::set<std::string> g_taken;       // taken: another program already has it
+UINT KeyCode(const std::string& k) {
+  static const std::map<std::string, UINT> named{{"Right", VK_RIGHT}, {"Left", VK_LEFT}, {"Up", VK_UP}, {"Down", VK_DOWN}, {"Space", VK_SPACE}, {"Enter", VK_RETURN}, {"Tab", VK_TAB}, {"Home", VK_HOME}, {"End", VK_END}, {"PageUp", VK_PRIOR}, {"PageDown", VK_NEXT}, {"Insert", VK_INSERT}, {"Delete", VK_DELETE}, {"Pause", VK_PAUSE}};
+  auto i = named.find(k); if (i != named.end()) return i->second; if (k.size() > 1 && k[0] == 'F' && isdigit((unsigned char)k[1])) { int n = atoi(k.c_str() + 1); return n >= 1 && n <= 24 ? VK_F1 + n - 1 : 0; }
+  std::wstring w = Widen(k); if (w.size() != 1) return 0; SHORT v = VkKeyScan((wchar_t)towlower(w[0])); return v == -1 ? 0 : LOBYTE(v);
+}
+void Keys(bool on) {
+  g_taken.clear(); for (int i = 0; i < (int)_countof(kKeys); i++) { UnregisterHotKey(g_me, i + 1); std::string c = Get(std::string("key.") + kKeys[i]); if (!on || c.empty()) continue; UINT mod = MOD_NOREPEAT, vk = 0;
+    for (size_t a = 0; a <= c.size();) { size_t b = c.find(" + ", a); std::string t = c.substr(a, b == std::string::npos ? b : b - a); if (t == "Ctrl") mod |= MOD_CONTROL; else if (t == "Alt") mod |= MOD_ALT; else if (t == "Shift") mod |= MOD_SHIFT; else vk = KeyCode(t); if (b == std::string::npos) break; a = b + 3; }
+    if (!vk || !RegisterHotKey(g_me, i + 1, mod, vk)) g_taken.insert(kKeys[i]); }
+}
+
+/* ---------- starting with Windows: only ever switched by him ---------- */
+constexpr wchar_t kRun[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+bool Starts() { DWORD n = 0; return kDesk.empty() ? !RegGetValue(HKEY_CURRENT_USER, kRun, L"Backdrop", RRF_RT_REG_SZ, nullptr, nullptr, &n) : Get("test.start") == "1"; }
+void SetStart(bool on) {
+  if (!kDesk.empty()) { g_set["test.start"] = on ? "1" : "0"; return; } wchar_t exe[MAX_PATH * 2]; GetModuleFileName(nullptr, exe, _countof(exe)); std::wstring v = L"\"" + std::wstring(exe) + L"\" start";
+  if (on) RegSetKeyValue(HKEY_CURRENT_USER, kRun, L"Backdrop", REG_SZ, v.c_str(), (DWORD)(v.size() + 1) * 2); else RegDeleteKeyValue(HKEY_CURRENT_USER, kRun, L"Backdrop");
+}
+
+/* ---------- tray, and the window ---------- */
+bool OtherEngine() { HWND d = Desk(); for (HWND h = d ? GetWindow(d, GW_CHILD) : nullptr; h; h = GetWindow(h, GW_HWNDNEXT)) { wchar_t c[64]; if (GetClassName(h, c, 64) && !wcsncmp(c, L"WPE", 3)) return true; } return false; }        // its window has another name for each kind of wallpaper
+void OpenWindow() {
+  if (g_window && IsWindow(g_window)) { DWORD pid; GetWindowThreadProcessId(g_window, &pid); AllowSetForegroundWindow(pid); PostMessage(g_window, WM_BD_SHOW, 0, 0); return; }
+  wchar_t exe[MAX_PATH * 2]; GetModuleFileName(nullptr, exe, _countof(exe)); std::wstring f = exe; f = f.substr(0, f.rfind(L'\\') + 1) + L"Backdrop Window.exe"; std::wstring a = L"\"" + f + L"\""; STARTUPINFO si{sizeof si}; PROCESS_INFORMATION pi{};
+  if (!CreateProcess(f.c_str(), a.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) { Log(L"the window could not start (%lu)", GetLastError()); return; } AllowSetForegroundWindow(pi.dwProcessId); CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+}
+void Changed() { if (g_window && !g_told) { g_told = true; if (!PostMessage(g_window, WM_BD_CHANGED, 0, 0)) { g_window = nullptr; g_told = false; } } }          // the window asks for the rest when it has time
 void Tray() {
-  if (!g_tray.cbSize) return; std::wstring t = !g_on ? L"Backdrop is off" : !g_trouble.empty() ? L"Backdrop: " + g_trouble : Title() + (g_userPaused ? L"\nPaused" : g_saver ? L"\nPaused in battery saver" : L"");
+  Changed(); if (!g_tray.cbSize) return; std::wstring t = !g_on ? L"Backdrop is off" : !g_trouble.empty() ? L"Backdrop: " + g_trouble : (g_now.file.empty() ? L"No wallpaper chosen" : g_now.title) + (g_userPaused ? L"\nPaused" : Saving() ? L"\nPaused to save the battery" : L"");
   if (t.size() > 120) t = t.substr(0, 119) + L"…"; if (t == g_tray.szTip) return; wcscpy_s(g_tray.szTip, t.c_str()); g_tray.uFlags = NIF_TIP | NIF_SHOWTIP; Shell_NotifyIcon(NIM_MODIFY, &g_tray);
 }
 void AddTray() {
   if (!kDesk.empty()) return; g_tray = {sizeof g_tray}; g_tray.hWnd = g_me; g_tray.uID = 1; g_tray.uFlags = NIF_ICON | NIF_MESSAGE; g_tray.uCallbackMessage = WM_TRAY;
   LoadIconMetric(g_inst, MAKEINTRESOURCE(IDI_BACKDROP), LIM_SMALL, &g_tray.hIcon); Shell_NotifyIcon(NIM_ADD, &g_tray); g_tray.uVersion = NOTIFYICON_VERSION_4; Shell_NotifyIcon(NIM_SETVERSION, &g_tray); Tray();
 }
-void Play(const std::wstring& f) { g_file = f; g_on = true; g_userPaused = false; g_trouble.clear(); g_crashes = 0; Save(); Settle(); }
-void Toggle() { if (!g_on || !g_trouble.empty()) { g_on = true; g_userPaused = false; g_trouble.clear(); g_crashes = 0; Save(); } else g_userPaused = !g_userPaused; Settle(); }
-void Turn(bool on) { g_on = on; if (on) { g_userPaused = false; g_trouble.clear(); } Save(); Settle(); }
-void Launch(const wchar_t* word) {                                                 // the file window runs in a process of its own: it would leave 20 MB behind in this one
-  wchar_t exe[MAX_PATH * 2]; GetModuleFileName(nullptr, exe, _countof(exe)); ShellExecute(nullptr, nullptr, exe, word, nullptr, SW_SHOWNORMAL);
-}
-std::wstring Choose() {
-  HANDLE one = CreateMutex(nullptr, TRUE, (L"Local\\" + kClass + L"Choose").c_str()); if (GetLastError() == ERROR_ALREADY_EXISTS) { if (HWND h = FindWindow(L"#32770", L"Choose a video")) SetForegroundWindow(h); return L""; }
-  wchar_t f[1024]{}; OPENFILENAME o{sizeof o}; o.lpstrFilter = L"Videos\0*.mp4;*.webm;*.mkv;*.mov;*.m4v;*.wmv;*.avi\0"; o.lpstrFile = f; o.nMaxFile = _countof(f); o.lpstrTitle = L"Choose a video"; PWSTR videos = nullptr; if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Videos, 0, nullptr, &videos))) o.lpstrInitialDir = videos; o.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
-  std::wstring r = GetOpenFileName(&o) ? f : L""; CoTaskMemFree(videos); CloseHandle(one); return r;
-}
-bool OtherEngine() { HWND d = Desk(); for (HWND h = d ? GetWindow(d, GW_CHILD) : nullptr; h; h = GetWindow(h, GW_HWNDNEXT)) { wchar_t c[64]; if (GetClassName(h, c, 64) && !wcsncmp(c, L"WPE", 3)) return true; } return false; }        // its window has another name for each kind of wallpaper
 void Menu(POINT at) {
-  HMENU m = CreatePopupMenu(); auto item = [&](UINT id, const std::wstring& t, bool dead = false) { std::wstring s; for (wchar_t c : t) { s += c; if (c == L'&') s += c; } AppendMenu(m, dead ? MF_GRAYED : 0, id, s.c_str()); };
-  item(1, Title().substr(0, 60), true); if (!g_trouble.empty()) item(1, g_trouble, true); if (OtherEngine()) item(1, L"Wallpaper Engine is running too", true); AppendMenu(m, MF_SEPARATOR, 0, nullptr);
-  if (g_on && !g_file.empty()) item(2, g_userPaused || !g_trouble.empty() ? L"Play" : L"Pause");
-  auto all = Library(); if (!all.empty()) { HMENU main = m, list = m = CreatePopupMenu(); for (UINT i = 0; i < all.size() && i < 500; i++) { item(100 + i, all[i].title.size() > 60 ? all[i].title.substr(0, 59) + L"…" : all[i].title); if (!_wcsicmp(all[i].file.c_str(), g_file.c_str())) CheckMenuRadioItem(list, 100 + i, 100 + i, 100 + i, MF_BYCOMMAND); } m = main; AppendMenu(m, MF_POPUP, (UINT_PTR)list, L"Wallpapers"); }
-  item(3, L"Choose a video…"); if (!g_file.empty()) item(4, g_on ? L"Turn off" : L"Turn on"); AppendMenu(m, MF_SEPARATOR, 0, nullptr); item(5, L"Exit");
+  HMENU m = CreatePopupMenu(); auto item = [&](UINT id, const std::wstring& t, bool dead = false) { std::wstring s; for (wchar_t c : t) { s += c; if (c == L'&') s += c; } AppendMenu(m, dead ? MF_GRAYED : 0, id, s.c_str()); }; bool has = !g_now.file.empty();
+  if (has) { item(1, g_now.title.size() > 60 ? g_now.title.substr(0, 59) + L"…" : g_now.title, true); if (!g_trouble.empty()) item(1, g_trouble, true); } if (OtherEngine()) item(1, L"Wallpaper Engine is running too", true); if (has || OtherEngine()) AppendMenu(m, MF_SEPARATOR, 0, nullptr);
+  item(6, L"Open Backdrop"); SetMenuDefaultItem(m, 6, FALSE); if (has && g_on) { AppendMenu(m, MF_SEPARATOR, 0, nullptr); item(2, g_userPaused || !g_trouble.empty() ? L"Play" : L"Pause"); item(7, L"Next wallpaper"); item(8, L"Previous wallpaper"); }
+  AppendMenu(m, MF_SEPARATOR, 0, nullptr); if (has) item(4, g_on ? L"Turn off" : L"Turn on"); item(5, L"Exit");
   SetForegroundWindow(g_me); UINT c = TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, at.x, at.y, g_me, nullptr); PostMessage(g_me, WM_NULL, 0, 0); DestroyMenu(m);
-  if (c >= 100) Play(all[c - 100].file); else if (c == 2) Toggle(); else if (c == 3) Launch(L"choose"); else if (c == 4) Turn(!g_on); else if (c == 5) DestroyWindow(g_me);
+  if (c == 2) Toggle(); else if (c == 4) Turn(!g_on); else if (c == 5) DestroyWindow(g_me); else if (c == 6) OpenWindow(); else if (c == 7) Step(1); else if (c == 8) Back();
 }
-void Order(const std::wstring& line) {                                             // "play C:\...", "set look warm"
-  size_t a = line.find(L' '); std::wstring w = line.substr(0, a), r = a == std::wstring::npos ? L"" : line.substr(a + 1); Log(L"asked: %s", w.c_str());
-  if (w == L"menu") PostMessage(g_me, WM_LOOK, 0, 0); else if (w == L"play" && !r.empty()) Play(r); else if (w == L"pause") { g_userPaused = true; Settle(); } else if (w == L"resume") { g_userPaused = false; Settle(); } else if (w == L"toggle") Toggle();
-  else if (w == L"off") Turn(false); else if (w == L"on") Turn(true); else if (w == L"exit") DestroyWindow(g_me);
-  else if (w == L"set") { size_t b = r.find(L' '); std::string k = Narrow(r.substr(0, b)), v = b == std::wstring::npos ? "" : Narrow(r.substr(b + 1)); static const char* known[] = {"fit", "zoom", "x", "y", "flip", "look", "speed", "vol", "enter"};
-    if (std::find(std::begin(known), std::end(known), k) == std::end(known)) return; g_set[k] = v; Save(); if (k != "enter") for (auto& s : g_screens) for (auto* q : {&s->now, &s->next}) if (*q) (*q)->Say(k, v); }
+std::string State() {                                                              // everything the window shows, as JSON
+  auto b = [](bool v) { return v ? "true" : "false"; }; auto paper = [](const Paper& p) { return "{\"id\":" + Quoted(p.id) + ",\"title\":" + Quoted(p.title) + ",\"file\":" + Quoted(p.file) + "}"; }; auto map = [](const Settings& s) { std::string o; for (auto& [k, v] : s) o += (o.empty() ? "" : ",") + Quoted(k) + ":" + Quoted(v); return "{" + o + "}"; };
+  bool covered = !g_screens.empty(), busy = Starting(); std::string pids; for (auto& s : g_screens) { covered &= s->covered; for (auto* q : {&s->now, &s->next}) if (*q) pids += "," + std::to_string(GetProcessId((*q)->proc)); }
+  Settings all = kDefault; for (auto& [k, v] : g_set) all[k] = v; std::string light, none, papers, used, rules, taken; ULONGLONG bytes = 0; std::set<std::wstring> seen;
+  for (auto& c : AllCopies()) { bytes += c.size; bool copy = IsCopy(c.name); std::wstring h = c.name.substr(0, 16); if (copy) { if (seen.insert(h).second) light += "," + Quoted(h) + ":" + Quoted(c.name); } else if (c.name.ends_with(L".none")) none += "," + Quoted(h); }
+  for (auto& [k, v] : g_papers) if (!v.empty()) papers += "," + Quoted(k) + ":" + map(v); for (auto& [k, v] : g_used) used += "," + Quoted(k) + ":" + std::to_string(v); for (auto& k : g_taken) taken += "," + Quoted(k);
+  for (auto& r : g_rules) rules += ",{\"exe\":" + Quoted(r.exe) + ",\"app\":" + Quoted(r.name) + ",\"when\":\"" + (r.front ? "front" : "open") + "\",\"then\":\"" + (r.mute ? "mute" : "stop") + "\"}"; auto list = [](std::string s) { return s.empty() ? s : s.substr(1); };
+  std::string why = Quiet() ? "locked" : !g_stopFor.empty() ? "rule" : Saving() ? "battery" : covered ? "covered" : g_otherApp ? "app" : "";
+  return std::string("{\"on\":") + b(g_on) + ",\"paused\":" + b(g_userPaused) + ",\"why\":\"" + why + "\",\"rule\":" + Quoted(g_stopFor) + ",\"now\":" + (g_now.file.empty() ? "null" : paper(g_now)) + ",\"busy\":" + b(busy) + ",\"trouble\":" + Quoted(g_trouble)
+    + ",\"fails\":" + std::to_string(g_fails) + ",\"failed\":" + paper(g_failed) + ",\"slow\":" + (g_failedSlow ? "true" : "false") + ",\"copy\":" + (g_copy.proc ? "{\"id\":" + Quoted(g_copy.of.id) + ",\"key\":" + Quoted(Hash(g_copy.of.file)) + ",\"pct\":" + std::to_string(g_copy.pct) + "}" : "null") + ",\"light\":{" + list(light) + "},\"none\":[" + list(none) + "],\"bytes\":" + std::to_string(bytes)
+    + ",\"set\":" + map(all) + ",\"def\":" + map(kDefault) + ",\"papers\":{" + list(papers) + "},\"used\":{" + list(used) + "},\"rules\":[" + list(rules) + "],\"taken\":[" + list(taken) + "],\"start\":" + b(Starts()) + ",\"other\":" + b(OtherEngine()) + ",\"past\":" + std::to_string(g_past.size()) + ",\"pids\":[" + std::to_string(GetCurrentProcessId()) + pids + "]}";
+}
+
+/* ---------- orders, from the command line and from the window ---------- */
+void Set(const std::string& k, const std::string& v) {
+  static const std::set<std::string> own{"fit", "zoom", "x", "y", "flip", "look", "speed", "vol", "b", "c", "s", "h"};
+  if (own.count(k)) { g_papers[Narrow(g_now.id)][k] = v; SaveSoon(); Dress(); SetTimer(g_me, T_SWAP, 800, nullptr); return; } if (k == "start") return SetStart(v == "1"); if (!kDefault.count(k) && k != "enter") return;
+  auto d = kDefault.find(k); if (d != kDefault.end() && d->second == v) g_set.erase(k); else g_set[k] = v; SaveSoon();
+  if (k == "sound" || k == "volume" || k == "quiet") Dress(); else if (k == "fps") { g_copyFails.clear(); Fresh(); Settle(); } else if (k == "away") Look(); else if (k == "battery") Settle(); else if (k == "limit") Trim(); else if (k.starts_with("key.")) Keys(true);
+}
+void Order(const std::wstring& text) {
+  std::string all = Narrow(text); size_t nl = all.find('\n'); std::string head = all.substr(0, nl); auto c = Split(head, '\t'); std::vector<std::string> rest; if (nl != std::string::npos) for (auto& l : Split(all.substr(nl + 1), '\n')) if (!l.empty()) rest.push_back(l);
+  const std::string& w = c[0];
+  if (w == "show") { Paper p = Unline(c, 1); if (!p.file.empty()) Play(p); }
+  else if (w == "order") WriteAll(g_dir + L"\\order.txt", nl == std::string::npos ? "" : all.substr(nl + 1));
+  else if (w == "papers") { for (auto& l : rest) { auto q = Split(l, '\t'); if (q.size() < 2) continue; Settings s = Unpairs(q[1]); if (s.empty()) g_papers.erase(q[0]); else g_papers[q[0]] = s; } SaveSoon(); Dress(); SetTimer(g_me, T_SWAP, 800, nullptr); }
+  else if (w == "sets") { for (auto& l : rest) { auto q = Split(l, '\t'); if (q.size() > 1) Set(q[0], q[1]); } }
+  else if (w == "rules") { g_rules.clear(); for (auto& l : rest) { Rule r = ToRule(Split(l, '\t'), 0); if (!r.exe.empty()) g_rules.push_back(r); } SaveSoon(); Look(); }
+  else if (w == "forget" && c.size() > 1) { std::wstring id = Widen(c[1]); std::erase_if(g_past, [&](auto& p) { return p.id == id; }); SaveSoon(); }
+  else if (w == "clear") { DropCopy(); std::wstring was = g_light; g_light.clear(); for (auto& f : AllCopies()) DeleteFile((Copies() + f.name).c_str()); g_light = was; Fresh(); g_copyFails.clear(); if (g_light.empty()) g_copyFails[g_now.file] = 9; Settle(); }      // the one on the desktop carries on from its original, and gets a new copy the next time it is chosen
+  else if (w == "keys" && c.size() > 1) Keys(c[1] == "on");
+  else {
+    size_t a = head.find(' '); std::string v = head.substr(0, a), r = a == std::string::npos ? "" : head.substr(a + 1); if (v != "tell") Log(L"asked: %s", Widen(v).c_str());
+    if (v == "open" || v.empty()) OpenWindow(); else if (v == "play" && !r.empty()) { std::wstring f = Widen(r); size_t s = f.rfind(L'\\') + 1; Play({L"f" + Hash(f), f.substr(s, f.rfind(L'.') - s), f}); } else if (v == "pause") { g_userPaused = true; Settle(); } else if (v == "resume") { g_userPaused = false; Settle(); } else if (v == "toggle") Toggle();
+    else if (v == "next") Step(1); else if (v == "prev") Back(); else if (v == "off") Turn(false); else if (v == "on") Turn(true); else if (v == "exit") DestroyWindow(g_me); else if (v == "set") { size_t b = r.find(' '); Set(r.substr(0, b), b == std::string::npos ? "" : r.substr(b + 1)); }
+    else if (v == "tell") { g_window = (HWND)_strtoui64(r.c_str(), nullptr, 10); g_told = false; std::string s = State(); COPYDATASTRUCT d{0x4245, (DWORD)s.size(), s.data()}; DWORD_PTR x; SendMessageTimeout(g_window, WM_COPYDATA, (WPARAM)g_me, (LPARAM)&d, SMTO_ABORTIFHUNG, 1000, &x); return; }        // it is waiting for exactly this
+  }
+  if (w != "order" && w != "papers") Changed();                                    // those two only ever come from the window itself
 }
 
 LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -304,24 +448,29 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   if (m == g_taskbarCreated && g_taskbarCreated) { Log(L"Explorer restarted"); AddTray(); for (auto& s : g_screens) s->still = nullptr; SetTimer(h, T_DESK, 200, nullptr); return 0; }
   switch (m) {
     case WM_BD_PLAYER: OnPlayer(w, l); return 0;
-    case WM_LOOK: { POINT p; GetCursorPos(&p); Menu(p); return 0; }
+    case WM_BD_COPY: if (g_copy.proc && g_copy.id == w && g_copy.pct != (int)l) { g_copy.pct = (int)l; Changed(); } return 0;
+    case WM_HOTKEY: if (w >= 1 && w <= _countof(kKeys)) { std::string k = kKeys[w - 1]; Log(L"shortcut: %s", Widen(k).c_str()); if (k == "next") Step(1); else if (k == "prev") Back(); else if (k == "pause") Toggle(); else if (k == "open") OpenWindow(); else if (k == "mute") Set("sound", Get("sound") == "1" ? "0" : "1"); else Turn(!g_on); Changed(); } return 0;
     case WM_TIMER:
-      switch (w) { case T_LOOK: Look(); break; case T_PARK: KillTimer(h, T_PARK); for (auto& s : g_screens) if (!Wanted(*s)) Park(*s); break; case T_FADE: Faded(); break; case T_SLOW: Slow(); break; case T_SURE: Look(); break;
+      switch (w) { case T_LOOK: Look(); break; case T_PARK: KillTimer(h, T_PARK); for (auto& s : g_screens) if (!Wanted(*s)) Park(*s); break; case T_FADE: Faded(); break; case T_SLOW: Slow(); break; case T_SURE: Look(); break; case T_SAVE: Save(); break; case T_COPY: Copy(); break;
+        case T_REST: KillTimer(h, T_REST); if (IsPicture(g_now.file)) for (auto& s : g_screens) if (!s->next) Park(*s); break; case T_SWAP: KillTimer(h, T_SWAP); Fresh(); Settle(); break;
         case T_RETRY: KillTimer(h, T_RETRY); if (!Desk()) SetTimer(h, T_DESK, 500, nullptr); else Settle(); break;
         case T_DESK: if (Desk()) { KillTimer(h, T_DESK); Screens(); Look(); Settle(); } break; } return 0;
-    case WM_COPYDATA: { auto c = (COPYDATASTRUCT*)l; if (c->dwData != 0x4244 || !c->cbData || c->cbData > 8192 || c->cbData % 2) return FALSE; std::wstring s((wchar_t*)c->lpData, c->cbData / 2); while (!s.empty() && !s.back()) s.pop_back(); Order(s); return TRUE; }
-    case WM_TRAY: if (LOWORD(l) == WM_CONTEXTMENU || LOWORD(l) == NIN_SELECT || LOWORD(l) == NIN_KEYSELECT) Menu({(short)LOWORD(w), (short)HIWORD(w)}); return 0;
-    case WM_ASK: { if ((size_t)l >= g_screens.size()) return -1; Screen& s = *g_screens[l]; switch (w) { case 0: return s.now && !s.now->quitting ? s.now->paused ? 2 : 1 : 0; case 1: return s.covered; case 2: return s.now ? GetProcessId(s.now->proc) : 0; case 3: return s.still != nullptr; case 4: return (LRESULT)s.at; case 5: return s.next != nullptr; case 6: return (LRESULT)s.leaving.size(); case 7: return !g_trouble.empty(); case 8: return (LRESULT)g_events; case 9: return (LRESULT)g_looks; case 10: return s.next ? GetProcessId(s.next->proc) : 0; case 11: { DWORD n = 0; GetProcessHandleCount(GetCurrentProcess(), &n); return n + GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) + GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS); } } return 0; }
+    case WM_COPYDATA: { auto c = (COPYDATASTRUCT*)l; if (c->dwData != 0x4244 || !c->cbData || c->cbData > 8 << 20 || c->cbData % 2) return FALSE; std::wstring s((wchar_t*)c->lpData, c->cbData / 2); while (!s.empty() && !s.back()) s.pop_back(); Order(s); return TRUE; }
+    case WM_TRAY: if (LOWORD(l) == WM_CONTEXTMENU) Menu({(short)LOWORD(w), (short)HIWORD(w)}); else if (LOWORD(l) == NIN_SELECT || LOWORD(l) == NIN_KEYSELECT) OpenWindow(); return 0;
+    case WM_ASK: { if ((size_t)l >= g_screens.size()) return -1; Screen& s = *g_screens[l]; switch (w) { case 0: return s.now && !s.now->quitting ? s.now->paused ? 2 : 1 : 0; case 1: return s.covered; case 2: return s.now ? GetProcessId(s.now->proc) : 0; case 3: return s.still != nullptr; case 4: return (LRESULT)s.at; case 5: return s.next != nullptr; case 6: return (LRESULT)s.leaving.size(); case 7: return !g_trouble.empty(); case 8: return (LRESULT)g_events; case 9: return (LRESULT)g_looks; case 10: return s.next ? GetProcessId(s.next->proc) : 0; case 11: { DWORD n = 0; GetProcessHandleCount(GetCurrentProcess(), &n); return n + GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) + GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS); } case 12: return s.now && s.now->file != s.now->of.file; case 13: return g_copy.proc ? 1 : 0; } return 0; }
     case WM_WTSSESSION_CHANGE:
       if (w == WTS_SESSION_LOCK) g_locked = true; else if (w == WTS_SESSION_UNLOCK || w == WTS_SESSION_LOGON) g_locked = false; else if (w == WTS_REMOTE_CONNECT || w == WTS_CONSOLE_DISCONNECT) g_away = true; else if (w == WTS_CONSOLE_CONNECT || w == WTS_REMOTE_DISCONNECT) g_away = false; else return 0;
       Log(L"session change %u", (unsigned)w); Look(); Settle(); return 0;
     case WM_POWERBROADCAST:
       if (w == PBT_APMSUSPEND) { g_asleep = true; Settle(); } else if (w == PBT_APMRESUMEAUTOMATIC || w == PBT_APMRESUMESUSPEND) { g_asleep = false; Look(); Settle(); }
-      else if (w == PBT_POWERSETTINGCHANGE) { auto p = (POWERBROADCAST_SETTING*)l; if (p->PowerSetting == GUID_CONSOLE_DISPLAY_STATE) { bool d = p->Data[0] == 0; if (d != g_dark) { g_dark = d; Log(L"screen %s", d ? L"off" : L"on"); Look(); Settle(); } } else if (p->PowerSetting == GUID_POWER_SAVING_STATUS) { bool d = p->Data[0] != 0; if (d != g_saver) { g_saver = d; Log(L"battery saver %s", d ? L"on" : L"off"); Settle(); } } }
+      else if (w == PBT_POWERSETTINGCHANGE) { auto p = (POWERBROADCAST_SETTING*)l;
+        if (p->PowerSetting == GUID_CONSOLE_DISPLAY_STATE) { bool d = p->Data[0] == 0; if (d != g_dark) { g_dark = d; Log(L"screen %s", d ? L"off" : L"on"); Look(); Settle(); } }
+        else if (p->PowerSetting == GUID_POWER_SAVING_STATUS) { bool d = p->Data[0] != 0; if (d != g_saver) { g_saver = d; Log(L"battery saver %s", d ? L"on" : L"off"); Settle(); } }
+        else if (p->PowerSetting == GUID_ACDC_POWER_SOURCE) { bool d = p->Data[0] == 1; if (d != g_battery) { g_battery = d; Log(L"%s", d ? L"on battery" : L"plugged in"); Settle(); } } }
       return TRUE;
     case WM_DISPLAYCHANGE: Log(L"screens changed"); SetTimer(h, T_DESK, 400, nullptr); return 0;
     case WM_ENDSESSION: if (w) Save(); return 0;
-    case WM_DESTROY: if (g_tray.cbSize) Shell_NotifyIcon(NIM_DELETE, &g_tray); for (auto& s : g_screens) { for (auto* q : {&s->now, &s->next}) if (*q) (*q)->Quit(); DropStill(*s); } PostQuitMessage(0); return 0;
+    case WM_DESTROY: Save(); Keys(false); if (g_window) PostMessage(g_window, WM_CLOSE, 0, 0); if (g_tray.cbSize) Shell_NotifyIcon(NIM_DELETE, &g_tray); for (auto& s : g_screens) { for (auto* q : {&s->now, &s->next}) if (*q) (*q)->Quit(); DropStill(*s); } PostQuitMessage(0); return 0;
   }
   return DefWindowProc(h, m, w, l);
 }
@@ -332,12 +481,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR words, int) {
   std::wstring line = words; while (!line.empty() && line.front() == L' ') line.erase(0, 1); std::erase(line, L'"');
   HANDLE one = CreateMutex(nullptr, TRUE, (L"Local\\" + kClass).c_str());
   if (GetLastError() == ERROR_ALREADY_EXISTS) {                                    // already running: pass the words on
-    HWND h = nullptr; for (int i = 0; i < 40 && !(h = FindWindow(kClass.c_str(), nullptr)); i++) Sleep(50); if (!h) return 1; AllowSetForegroundWindow(ASFW_ANY);
-    if (line == L"choose") { std::wstring f = Choose(); if (f.empty()) return 0; line = L"play " + f; } else if (line.empty()) line = L"menu";
+    HWND h = nullptr; for (int i = 0; i < 40 && !(h = FindWindow(kClass.c_str(), nullptr)); i++) Sleep(50); if (!h) return 1; DWORD pid; GetWindowThreadProcessId(h, &pid); AllowSetForegroundWindow(pid); if (line == L"start") return 0; if (line.empty()) line = L"open";
     COPYDATASTRUCT c{0x4244, (DWORD)(line.size() + 1) * 2, line.data()}; DWORD_PTR r = 0; SendMessageTimeout(h, WM_COPYDATA, 0, (LPARAM)&c, SMTO_ABORTIFHUNG, 5000, &r); return r ? 0 : 1;
   }
   if (line == L"exit") return 0;
-  g_inst = inst; BeGentle(); SetErrorMode(SEM_FAILCRITICALERRORS); g_dir = Env(L"BACKDROP_DATA", L""); if (g_dir.empty()) g_dir = Env(L"LOCALAPPDATA", L".") + L"\\Backdrop"; CreateDirectory(g_dir.c_str(), nullptr); Load();
+  g_inst = inst; BeGentle(false); SetErrorMode(SEM_FAILCRITICALERRORS); g_dir = Env(L"BACKDROP_DATA", L""); if (g_dir.empty()) g_dir = Env(L"LOCALAPPDATA", L".") + L"\\Backdrop"; CreateDirectory(g_dir.c_str(), nullptr); Load(); for (auto& c : AllCopies()) if (c.name.find(L".part") != std::wstring::npos) DeleteFile((Copies() + c.name).c_str());
   g_job = CreateJobObject(nullptr, nullptr); JOBOBJECT_EXTENDED_LIMIT_INFORMATION j{}; j.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; SetInformationJobObject(g_job, JobObjectExtendedLimitInformation, &j, sizeof j);        // players can never outlive this process
 
   WNDCLASS wc{}; wc.lpfnWndProc = Proc; wc.hInstance = inst; wc.lpszClassName = kClass.c_str(); RegisterClass(&wc); wc.lpfnWndProc = DefWindowProc; wc.lpszClassName = L"BackdropStill"; RegisterClass(&wc);
@@ -345,11 +493,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR words, int) {
   if (HMODULE ux = LoadLibraryEx(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) if (auto dark = (int(WINAPI*)(int))GetProcAddress(ux, MAKEINTRESOURCEA(135))) dark(1);        // the menu follows Windows' light or dark setting
   g_taskbarCreated = RegisterWindowMessage(L"TaskbarCreated"); g_shellHook = RegisterWindowMessage(L"SHELLHOOK"); RegisterShellHookWindow(g_me);
   for (DWORD e : {EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED}) SetWinEventHook(e, e, nullptr, OnEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
-  WTSRegisterSessionNotification(g_me, NOTIFY_FOR_THIS_SESSION); RegisterPowerSettingNotification(g_me, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE); RegisterPowerSettingNotification(g_me, &GUID_POWER_SAVING_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE);
-  g_away = GetSystemMetrics(SM_REMOTESESSION) != 0; Log(L"started"); AddTray(); Screens(); if (line.empty()) { Look(); Settle(); if (g_file.empty() && kDesk.empty()) PostMessage(g_me, WM_LOOK, 0, 0); } else { Look(); if (line == L"choose") Launch(L"choose"); else Order(line); }
+  WTSRegisterSessionNotification(g_me, NOTIFY_FOR_THIS_SESSION); for (auto* g : {&GUID_CONSOLE_DISPLAY_STATE, &GUID_POWER_SAVING_STATUS, &GUID_ACDC_POWER_SOURCE}) RegisterPowerSettingNotification(g_me, g, DEVICE_NOTIFY_WINDOW_HANDLE);
+  g_away = GetSystemMetrics(SM_REMOTESESSION) != 0; Log(L"started"); AddTray(); Screens(); if (kDesk.empty()) Keys(true); Look(); Settle(); if (line.empty()) { if (kDesk.empty()) OpenWindow(); } else if (line != L"start") Order(line);
 
   for (;;) {                                                                       // sleeps until Windows says something or a player ends
-    std::vector<HANDLE> h; for (auto& s : g_screens) { for (auto* q : {&s->now, &s->next}) if (*q) h.push_back((*q)->proc); for (auto& q : s->leaving) h.push_back(q->proc); } if (h.size() > 60) h.resize(60);
+    std::vector<HANDLE> h; if (g_copy.proc) h.push_back(g_copy.proc); for (auto& s : g_screens) { for (auto* q : {&s->now, &s->next}) if (*q) h.push_back((*q)->proc); for (auto& q : s->leaving) h.push_back(q->proc); } if (h.size() > 60) h.resize(60);
     DWORD r = MsgWaitForMultipleObjectsEx((DWORD)h.size(), h.data(), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE); if (r < WAIT_OBJECT_0 + h.size()) { Gone(); continue; }
     MSG m; while (PeekMessage(&m, nullptr, 0, 0, PM_REMOVE)) { if (m.message == WM_QUIT) goto out; TranslateMessage(&m); DispatchMessage(&m); }
   }

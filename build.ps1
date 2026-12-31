@@ -1,5 +1,5 @@
-# Builds the engine with the Visual Studio C++ build tools. Usage: ./build.ps1 [-Out folder] [-Only player,backdrop,test]
-param([string]$Out = "$PSScriptRoot\out", [string[]]$Only = @('player', 'backdrop', 'test'))
+# Builds everything with the Visual Studio C++ build tools. Usage: ./build.ps1 [-Out folder] [-Only player,copier,backdrop,window,test]
+param([string]$Out = "$PSScriptRoot\out", [string[]]$Only = @('player', 'copier', 'backdrop', 'window', 'test'))
 $ErrorActionPreference = 'Stop'; $Only = $Only | ForEach-Object { $_ -split ',' }
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (-not $vs) { throw 'The Visual Studio C++ build tools are not installed.' }
@@ -11,9 +11,17 @@ foreach ($s in 'vs', 'ps') { Run fxc @('/nologo', '/O3', '/T', "${s}_5_0", '/E',
 $cl = '/nologo', '/std:c++20', '/O2', '/GL', '/MT', '/EHsc', '/W4', '/wd4127', '/wd4324', '/guard:cf', '/utf-8', "/I$obj", "/Fo$obj\"
 $link = '/link', '/LTCG', '/MANIFEST:EMBED', "/MANIFESTINPUT:$src\app.manifest", '/OPT:REF', '/OPT:ICF', 'user32.lib', 'gdi32.lib', 'ole32.lib', 'oleaut32.lib', 'uuid.lib'
 $parts = @{
-  player   = @{ exe = 'Backdrop Player.exe'; libs = 'd3d11.lib', 'dxgi.lib', 'dxguid.lib', 'dcomp.lib', 'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'psapi.lib', 'runtimeobject.lib', '/SUBSYSTEM:WINDOWS' }
+  player   = @{ exe = 'Backdrop Player.exe'; libs = 'd3d11.lib', 'dxgi.lib', 'dxguid.lib', 'dcomp.lib', 'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'psapi.lib', 'runtimeobject.lib', 'windowscodecs.lib', '/SUBSYSTEM:WINDOWS' }
+  copier   = @{ exe = 'Backdrop Copier.exe'; libs = 'd3d11.lib', 'dxgi.lib', 'dxguid.lib', 'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'windowscodecs.lib', '/SUBSYSTEM:WINDOWS' }
   backdrop = @{ exe = 'Backdrop.exe'; libs = 'shell32.lib', 'comctl32.lib', 'dwmapi.lib', 'wtsapi32.lib', 'advapi32.lib', 'comdlg32.lib', '/SUBSYSTEM:WINDOWS' }
+  window   = @{ exe = 'Backdrop Window.exe'; libs = 'shell32.lib', 'comctl32.lib', 'dwmapi.lib', 'advapi32.lib', 'dxgi.lib', 'dxguid.lib', 'pdh.lib', 'psapi.lib', 'version.lib', 'runtimeobject.lib', '/SUBSYSTEM:WINDOWS' }
   test     = @{ exe = 'enginetest.exe'; libs = 'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'psapi.lib', 'shell32.lib', '/SUBSYSTEM:CONSOLE' }
+}
+if ('window' -in $Only) {                                                          # its pages, and Microsoft's small signed file that finds the Edge component
+  Remove-Item "$Out\ui" -Recurse -Force -ErrorAction SilentlyContinue; Copy-Item "$PSScriptRoot\ui" "$Out\ui" -Recurse
+  $loader = Get-ChildItem "$vs\Common7\IDE" -Recurse -Filter WebView2Loader.dll -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\win-x64\\' } | Select-Object -First 1
+  if (-not $loader -or (Get-AuthenticodeSignature $loader.FullName).Status -ne 'Valid') { throw 'WebView2Loader.dll (win-x64) was not found in Visual Studio. Put the one from the Microsoft.Web.WebView2 package into the output folder.' }
+  Copy-Item $loader.FullName $Out
 }
 foreach ($n in $Only) {
   $files = @("$src\$n.cpp"); if (-not (Test-Path $files[0])) { continue }

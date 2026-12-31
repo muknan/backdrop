@@ -1,0 +1,5 @@
+#include "resource.h"
+IDI_BACKDROP ICON "backdrop.ico"
+#define NAME "Backdrop (window)"
+#define FILE "Backdrop Window.exe"
+#include "version.rc.h"

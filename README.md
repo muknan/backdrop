@@ -3,7 +3,8 @@
 A very light live wallpaper app for Windows 11. It plays a video behind the desktop icons and gets out of the way: when
 the desktop can't be seen it stops within a fraction of a second, and after a minute the video process is gone.
 
-This is the engine, used from a small menu by the clock. A full window (library, playlists, search) is planned.
+It has a window with your library, settings for each wallpaper and app rules, and it makes lighter, screen-sized copies of
+large videos by itself. Closing the window ends it completely; the wallpaper plays on.
 
 ## What it costs
 
@@ -42,7 +43,7 @@ Its settings and log are in `%LOCALAPPDATA%\Backdrop`.
 
 ## How it works
 
-Two programs:
+Four programs:
 
 - **Backdrop.exe** is always on and holds no video code. Windows tells it when windows open, move, close or go full screen,
   when the PC locks, sleeps or changes screens, and it decides whether anyone can see the desktop. It starts and ends the
@@ -50,6 +51,9 @@ Two programs:
 - **Backdrop Player.exe** plays one video on one screen, then ends. The graphics chip decodes it, and one shader pass places
   it and applies the colours. A new wallpaper is a new process that fades in above the old one, so a broken file never takes
   down the one that is showing, and all memory comes back.
+
+- **Backdrop Copier.exe** makes the lighter copies and the library's small pictures, then ends.
+- **Backdrop Window.exe** is the window. It uses the WebView2 that comes with Windows and only runs while it is open.
 
 ## Building
 
@@ -65,8 +69,8 @@ crashing, locking, an Explorer restart, two screens, switching quickly, broken f
 
 ## Not done yet
 
-- Making the screen-sized copies by itself
-- Library window, playlists, Workshop search
-- Starting with Windows
+- Playlists and Workshop search
+- Scenes and web wallpapers
+- A different wallpaper on each screen
 
 Backdrop isn't connected to Wallpaper Engine or Valve.
