@@ -7,26 +7,27 @@ const I = { play: 'F5B0', pause: 'F8AE', prev: 'E892', next: 'E893', heart: 'EB5
 const plural = (n, one, many = one + 's') => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
 const short = (t, n = 44) => t.length > n ? t.slice(0, n).trimEnd() + '…' : t;
 const still = matchMedia('(prefers-reduced-motion: reduce)');
-const S = { view: 'library', now: null, setting: null, on: false, playing: false, q: '', sort: 'recent', favOnly: false, lf: F0(), size: 'm', favs: new Set(), hidden: new Set(), bad: new Map(), sec: 'general', wp: {}, adj: false, y: {}, firstrun: false, noteOff: false, screens: [], looks: {}, version: '', keys: {}, rules: [], playlists: [], list: '', pl: null, key: false, dq: '', dsort: 'trend', qsort: null, df: F0(), dfit: true, by: '', byFrom: 'discover', got: {}, hid: new Map(), hidBy: new Map(), left: new Map(), leaving: '' };
+const S = { view: 'library', now: null, setting: null, on: false, playing: false, q: '', sort: 'recent', favOnly: false, lf: F0(), size: 'm', favs: new Set(), hidden: new Set(), bad: new Map(), sec: 'general', wp: {}, adj: false, y: {}, firstrun: false, noteOff: false, screens: [], looks: {}, version: '', keys: {}, rules: [], playlists: [], list: '', pl: null, key: false, dq: '', dsort: 'trend', qsort: null, df: F0(), dfit: true, by: '', byFrom: 'discover', got: {}, hid: new Map(), hidBy: new Map(), left: new Map(), leaving: '', opt: {}, draft: {}, redo: new Set() };
 let jobs = {};
 const later = (k, ms, fn) => { clearTimeout(jobs[k]); jobs[k] = setTimeout(fn, ms); };
 
 /* ---------- starting ---------- */
 function boot(d) {
   const own = parse(d.own); S.looks = d.looks; S.screens = d.screens; S.version = d.version; S.engine = d.engine; S.key = d.key; screenShape(); maxed(d.max); S.df.min = sharpMin();          // as sharp as this screen can show, until he says otherwise
-  if (own) { S.favs = new Set(own.favs ?? []); S.hidden = new Set(own.hidden ?? []); if (SORTS[own.sort]) S.sort = own.sort; if (SIZES[own.size]) S.size = own.size; for (const k of ['hid', 'hidBy', 'left']) S[k] = new Map((Array.isArray(own[k]) ? own[k] : []).filter(x => Array.isArray(x) && /^\d+$/.test(x[0]))); OWN = (own.own ?? []).filter(w => w?.id && w.file && w.title); }
-  build(d.items, d.cache); S.firstrun = !own && LIB.length > 0; if (!own) S.bring = d.config; if (d.lists === null) { bringLists(d.config); S.brought = !!own; } else { readLists(d.lists); syncLists.t = d.lists; } check();
+  if (own) { S.favs = new Set(own.favs ?? []); S.hidden = new Set(own.hidden ?? []); if (SORTS[own.sort]) S.sort = own.sort; if (SIZES[own.size]) S.size = own.size; for (const k of ['hid', 'hidBy', 'left']) S[k] = new Map((Array.isArray(own[k]) ? own[k] : []).filter(x => Array.isArray(x) && /^\d+$/.test(x[0]))); OWN = (own.own ?? []).filter(w => w?.id && w.file && w.title); if (own.opt && typeof own.opt === 'object') S.opt = own.opt; }
+  build(d.items, d.cache); if (!own?.opt) S.bringLive = d.config; S.firstrun = !own && LIB.length > 0; if (!own) S.bring = d.config; if (d.lists === null) { bringLists(d.config); S.brought = !!own; } else { readLists(d.lists); syncLists.t = d.lists; } check();
 }
 /* the first picture waits for both: what is on this PC, and what the controller is doing */
 function begin(anyway) {
   if (started || !S.version || (!C && !anyway) || (all().length && !all().some(w => F[w.file]))) return; if (!C) { later('begin', 1500, () => say('tell')); return; } started = true; S.list = plOf(C?.list) ? C.list : ''; factsIn.k = JSON.stringify(all().map(w => [w.id, missingFile(w)]));
-  if (S.bring) bringOver(S.bring); S.bring = null; syncLists(); theme(); document.body.classList.add('ready'); render(); askStills(); maxPlace(); $('#page').focus({ preventScroll: true });
+  if (S.bring) bringOver(S.bring); S.bring = null; if (C) { if (S.bringLive !== undefined) { bringLive(S.bringLive); store(); } S.bringLive = undefined; sendOptions(); } syncLists(); theme(); document.body.classList.add('ready'); render(); askStills(); maxPlace(); $('#page').focus({ preventScroll: true });
   const b = S.brought ? S.playlists : []; S.brought = false; if (b.length) toast(b.length === 1 ? `Your ${short(b[0].name, 30)} playlist from Wallpaper Engine is here.` : `Your ${b.length} playlists from Wallpaper Engine are here.`, { label: 'Show me', fn: () => { go('playlists'); if (b.length === 1) { S.pl = b[0].id; render(); } } }, 12000);          // he already used Backdrop before it had playlists
 }
-/* the first time: the speed, volume and flip each video had in Wallpaper Engine */
-function bringOver(text) {
+/* the first time: the speed, volume and flip each one had in Wallpaper Engine, and what he had chosen for his scenes there */
+const bringLive = text => bringOver(text, true);
+function bringOver(text, live = false) {
   const c = parse(text); for (const u of Object.values(c ?? {})) for (const [path, p] of Object.entries(u?.wproperties ?? {})) {
-    const id = /[\\/]431960[\\/](\d+)[\\/]/.exec(path)?.[1], w = id && LIB.find(x => x.id === id), o = p?.Monitor0 ?? p; if (!w || S.wp[id]) continue; const n = {}, num = (k, to, a, b) => { const v = Math.round(+o[k]); if (o[k] !== undefined && v >= a && v <= b && v !== WP[to]) n[to] = v; };
+    const id = /[\\/]431960[\\/](\d+)[\\/]/.exec(path)?.[1], w = id && LIB.find(x => x.id === id), o = p?.Monitor0 ?? p; if (!w || !o || isLive(w) !== live) continue; if (live && !S.opt[id]) { const b = broughtOptions(optsOf(w), o); if (Object.keys(b).length) S.opt[id] = b; } if (S.wp[id]) continue; const n = {}, num = (k, to, a, b) => { const v = Math.round(+o[k]); if (o[k] !== undefined && v >= a && v <= b && v !== WP[to]) n[to] = v; };
     num('rate', 'speed', 25, 200); num('volume', 'vol', 0, 100); if (o.alignmentfliph === true) n.flip = true; if (Object.keys(n).length) { S.wp[id] = n; sendWp(id); } }
 }
 function screenShape() { const s = mainScreen(); document.documentElement.style.setProperty('--screen', `${s.w} / ${s.h}`); }
@@ -44,8 +45,12 @@ function setWall(id, list = '') {                                    // list: th
   S.setting = id; S.bad.delete(id); paint(); ask(`show\t${id}\t${line(w.file)}\t${line(w.title)}${list ? `\t${list}` : ''}`);
 }
 function cantPlay(p, trouble) {
-  const w = get(p.id), slow = C.slow; S.bad.set(p.id, slow); if (S.setting === p.id) S.setting = null; paint(); if (sheetId === p.id) details(p.id);
-  toast(`“${short(p.title)}” ${slow ? 'took too long to start' : "can't be played"}.${trouble ? '' : ' Your last wallpaper is still on.'}`, w && sheetId !== p.id ? { label: 'Why?', fn: () => details(p.id) } : null, 7000, true);
+  const w = get(p.id), how = C.how, again = S.redo.delete(p.id) || (w && isLive(w) && S.on && S.now === p.id && !trouble); if (!again) S.bad.set(p.id, how); if (S.setting === p.id) S.setting = null; paint(); if (sheetId === p.id) details(p.id);
+  const t = `“${short(p.title)}”`, rest = again ? '' : trouble ? '' : ' Your last wallpaper is still on.', retry = { label: 'Try again', fn: () => again ? redo(p.id) : setWall(p.id) };
+  if (how === 'open') return toast(`Wallpaper Engine is open. Quit it from its icon beside the clock, so Backdrop can record ${t}.`, w && retry, 15000, true);
+  if (how === 'none') return toast(`${t} needs Wallpaper Engine for its recording, and it isn't installed here.${rest}`, null, 8000, true);
+  if (how === 'record') return toast(`${t} couldn't be recorded.${again ? light(w) ? ' Its last recording stays.' : ' Its first picture stays.' : rest}`, w && retry, 8000, true);
+  toast(`${t} ${how === 'slow' ? 'took too long to start' : "can't be played"}.${rest}`, w && sheetId !== p.id ? { label: 'Why?', fn: () => details(p.id) } : null, 7000, true);
 }
 const step = d => { const p = d > 0 && plOf(S.list); if (p && itemsOf(p).length < 2) return toast(`“${short(p.name)}” has only this wallpaper.`); ask(d > 0 ? 'next' : 'prev'); };
 function playPause() { if (!S.on || C.trouble) { S.on = S.playing = true; ask('on'); } else { S.playing = !S.playing; ask(S.playing ? 'resume' : 'pause'); } paint(); }
@@ -67,15 +72,16 @@ function paint() {
     if (c.dataset.far) return; const id = c.dataset.id, w = get(id), busy = S.setting === id, now = S.on && S.now === id && !busy, bad = !!w && missingFile(w), cp = $('.cap', c);
     c.classList.toggle('now', now); c.classList.toggle('busy', busy); c.classList.toggle('bad', bad);
     const f = $('.fav', c), on = S.favs.has(id); if (f.getAttribute('aria-pressed') !== String(on)) { f.setAttribute('aria-pressed', on); f.innerHTML = ic(on ? I.heartOn : I.heart); }
-    const h = busy ? '<span class="ring"></span>Setting…' : bad ? `${ic(I.warn)}File missing` : now ? `${ic(S.playing ? I.play : I.pause)}${HERE}` : inPl() ? 'Play from here' : 'Set as wallpaper'; if (cp.dataset.h !== h) { cp.dataset.h = h; cp.innerHTML = h; }
+    const h = busy ? busyText(id) : bad ? `${ic(I.warn)}File missing` : now ? `${ic(S.playing ? I.play : I.pause)}${HERE}` : inPl() ? 'Play from here' : 'Set as wallpaper'; if (cp.dataset.h !== h) { cp.dataset.h = h; cp.innerHTML = h; }
   });
   paintNow(); if (S.view === 'playlists') paintLists();
-  const sb = $('#sheet [data-act=sset]'); if (sb && sheetId) { const here = S.on && S.now === sheetId && !C.trouble, busy = S.setting === sheetId, h = busy ? '<span class="ring"></span>Setting…' : here ? HERE : inPl() ? 'Play from here' : 'Set as wallpaper'; if (sb.dataset.h !== h) { sb.dataset.h = h; sb.innerHTML = h; here || busy ? sb.setAttribute('aria-disabled', 'true') : sb.removeAttribute('aria-disabled'); } }
+  const sb = $('#sheet [data-act=sset]'); if (sb && sheetId) { const here = S.on && S.now === sheetId && !C.trouble, busy = S.setting === sheetId, h = busy ? busyText(sheetId) : here ? HERE : inPl() ? 'Play from here' : 'Set as wallpaper'; if (sb.dataset.h !== h) { sb.dataset.h = h; sb.innerHTML = h; here || busy ? sb.setAttribute('aria-disabled', 'true') : sb.removeAttribute('aria-disabled'); } }
 }
+const busyText = id => `<span class="ring"></span>${isLive(get(id)) && !light(get(id)) ? 'Recording…' : 'Setting…'}`;          // a scene shows as soon as there is a first picture of it
 function statusText(w) {
-  if (!w) return 'Choose one in your library'; if (!get(S.now)) return 'Setting…'; if (!S.on) return 'Your normal desktop picture is showing'; if (C.trouble) return "It can't be played"; if (!S.playing) return 'Paused';
+  if (!w) return 'Choose one in your library'; if (!get(S.now)) return taping(w) ? `Recording it, ${taping(w).pct}%` : 'Setting…'; if (!S.on) return 'Your normal desktop picture is showing'; if (C.trouble) return "It can't be played"; if (!S.playing) return 'Paused';
   if (C.why === 'rule') return `Stopped while ${C.rules.find(r => r.exe.toLowerCase() === C.rule.toLowerCase())?.app ?? C.rule} is open`;
-  const p = plOf(S.list); return { battery: 'Paused to save your battery', covered: 'Stopped while your desktop is covered', app: 'Paused while you use another app', locked: 'Stopped' }[C.why] ?? (p ? `${short(p.name, 30)} playlist${nextText(p)}` : w.type === 'Picture' ? 'A still picture' : 'Playing');
+  const p = plOf(S.list), tape = taping(w); if (tape) return `Recording it, ${tape.pct}%`; return { battery: 'Paused to save your battery', covered: 'Stopped while your desktop is covered', app: 'Paused while you use another app', locked: 'Stopped' }[C.why] ?? (p ? `${short(p.name, 30)} playlist${nextText(p)}` : isLive(w) && !light(w) && !C.none.includes(keyOf(w)) ? 'Waiting to be recorded' : w.type === 'Picture' || (isLive(w) && !light(w)) ? 'A still picture' : 'Playing');
 }
 function paintNow() {
   const w = get(S.now) ?? get(S.setting), n = $('#now'), none = !w, l = w && S.on && C.copy?.key === keyOf(w) ? C.copy : null;
@@ -85,7 +91,7 @@ function paintNow() {
   const pic = $('.pic', n), key = S.on && w ? `${w.id} ${img(w)}` : 'off'; if (pic.dataset.k !== key) { pic.dataset.k = key; pic.innerHTML = S.on && w ? `<span class="th"><img ${src(w)} data-dress="${w.id}" style="${dressCss(w.id)}" alt=""></span>` : '<span class="off" style="display:block"></span>'; }
   const set = (el, t) => { if (el.textContent !== t) el.textContent = t; }; set($('.np b', n), !w ? 'No wallpaper yet' : S.on ? w.title : 'Backdrop is off'); set($('.st', n), statusText(w));
   $('.np', n).disabled = !w; $('[data-act=prev]', n).disabled = $('[data-act=next]', n).disabled = nothing(); $('#off').disabled = none; const p = $('.pp', n); p.disabled = none || (S.on && w?.type === 'Picture' && S.playing);
-  const np = $('.np', n); if (l) np.dataset.tip = `Making a lighter copy, ${l.pct}%`; else delete np.dataset.tip; $('.prog', n).hidden = !l; if (l) $('.prog i', n).style.width = l.pct + '%';
+  const np = $('.np', n); if (l) np.dataset.tip = l.live ? `It moves once it's recorded, in about a minute` : `Making a lighter copy, ${l.pct}%`; else delete np.dataset.tip; $('.prog', n).hidden = !l; if (l) $('.prog i', n).style.width = l.pct + '%';
   const run = S.on && S.playing, face = (b, i, t) => { if (b.dataset.f === i + t) return; b.dataset.f = i + t; b.innerHTML = ic(i); b.setAttribute('aria-label', t); b.dataset.tip = t; }; face(p, run ? I.pause : I.play, run ? 'Pause' : 'Play'); face($('#off'), I.power, S.on ? 'Turn off' : 'Turn on');
   const s = $('[data-act=sound]', n), i = S.sound ? I.vol : I.mute; if (s.dataset.f !== i) { s.dataset.f = i; s.innerHTML = ic(i); } n.hidden = S.firstrun;
 }
@@ -101,9 +107,9 @@ function list() {
   const r = all().filter(w => shows(w) && (!S.favOnly || S.favs.has(w.id)) && passes(w, S.lf) && (!q || w.title.toLowerCase().includes(q)));
   return r.sort({ recent: (a, b) => b.added - a.added || a.title.localeCompare(b.title), name: (a, b) => a.title.localeCompare(b.title), used: (a, b) => used(b) - used(a) || b.added - a.added, size: (a, b) => big(b) - big(a) }[S.sort]);
 }
-const laterText = () => { const { scene: s, web: b } = LATER; return s + b ? `${[s && plural(s, 'scene'), b && plural(b, 'web wallpaper')].filter(Boolean).join(' and ')} from Wallpaper Engine ${s + b === 1 ? "isn't" : "aren't"} shown. Backdrop plays videos and pictures for now.` : ''; };
+
 function library() {
-  if (nothing()) return $('#page').innerHTML = `<div class="head"><div class="ttl"><h1>Library</h1></div></div><div class="empty">${ic(I.folder)}<h2>No wallpapers yet</h2><p>Add videos and pictures you already have. You can also drop files anywhere in this window.</p><div class="row"><button class="btn pri" data-act="add">Add files</button><button class="btn" data-view="discover">Find some in Discover</button></div>${laterText() ? `<p class="mut">${laterText()}</p>` : ''}</div>`;
+  if (nothing()) return $('#page').innerHTML = `<div class="head"><div class="ttl"><h1>Library</h1></div></div><div class="empty">${ic(I.folder)}<h2>No wallpapers yet</h2><p>Add videos and pictures you already have. You can also drop files anywhere in this window.</p><div class="row"><button class="btn pri" data-act="add">Add files</button><button class="btn" data-view="discover">Find some in Discover</button></div></div>`;
   $('#page').innerHTML = `<div class="head"><div class="ttl"><h1>Library</h1><span class="mut" id="cnt"></span></div><div class="tools">${searchBox('lq', S.q, 'Search your library')}
     <button class="btn" data-act="favonly" aria-pressed="${S.favOnly}" aria-label="Favourites" data-tip="Favourites">${ic(S.favOnly ? I.heartOn : I.heart)}<span class="lbl">Favourites</span></button><button class="btn" data-act="sort" aria-haspopup="menu"><span id="sl"></span>${ic(I.down)}</button>${filterBtn(S.lf)}<button class="btn" data-act="add" aria-label="Add files" data-tip="Add files">${ic(I.add)}<span class="lbl">Add files</span></button></div></div><div id="res"></div>`;
   libGrid();
@@ -122,7 +128,7 @@ function glide(fn) {
 }
 const libGrid = move => { if (!$('#res')) return library(); regrid(libDraw, move); };
 function libDraw() {
-  const r = list(), n = all().filter(shows).length, filtered = S.q.trim() || S.favOnly || fcount(S.lf), mature = all().filter(w => w.rating === 'Mature' && !S.hidden.has(w.id)).length, tail = filtered ? '' : [mature && !S.mature && `${plural(mature, 'mature wallpaper')} ${mature === 1 ? 'is' : 'are'} hidden. <button class="lnk" data-act="showmature">Show ${mature === 1 ? 'it' : 'them'}</button>`, laterText()].filter(Boolean).map(t => `<p>${t}</p>`).join('');
+  const r = list(), n = all().filter(shows).length, filtered = S.q.trim() || S.favOnly || fcount(S.lf), mature = all().filter(w => w.rating === 'Mature' && !S.hidden.has(w.id)).length, tail = filtered ? '' : [mature && !S.mature && `${plural(mature, 'mature wallpaper')} ${mature === 1 ? 'is' : 'are'} hidden. <button class="lnk" data-act="showmature">Show ${mature === 1 ? 'it' : 'them'}</button>`].filter(Boolean).map(t => `<p>${t}</p>`).join('');
   $('#cnt').textContent = filtered ? `${r.length} of ${plural(n, 'wallpaper')}` : plural(n, 'wallpaper'); $('#sl').textContent = SORTS[S.sort]; $('#fl').textContent = flabel(S.lf);
   $('#res').innerHTML = (r.length ? `<div class="grid">${r.map((w, i) => card(w, { q: S.q.trim(), far: i > 40 })).join('')}</div>` : libNone(n)) + (tail ? `<div class="tail">${tail}</div>` : '');
   const o = r.filter(w => !missingFile(w)).map(w => `\n${w.id}\t${line(w.file)}\t${line(w.title)}`).join(''); if (r.length && o !== libDraw.sent) { libDraw.sent = o; say('do', 'order' + o); }          // Next and Previous follow the list as it looks here
@@ -190,7 +196,7 @@ function soundPop(a) {
 /* ---------- first run, frame ---------- */
 function firstRun() {
   const pics = list().slice(0, 12), p = S.playlists.find(x => itemsOf(x).length);
-  $('#page').innerHTML = `<div class="fr"><div><h1>Your wallpapers are already here</h1><p>Found ${plural(all().filter(w => w.type === 'Video').length, 'video')} from Wallpaper Engine${p ? `, with your ${esc(short(p.name, 30))} playlist` : ''}. Nothing was moved or changed.</p><div class="sheetl"><div class="sr"><div>Start with Windows<small>Your wallpaper comes back when you sign in.</small></div>${sw('start', S.start, 'Start with Windows')}</div></div><div class="row">${p ? `<button class="btn pri" data-act="frplay" data-pl="${p.id}">Play my ${esc(short(p.name, 30))} playlist</button><button class="btn" data-act="frgo">Look around first</button>` : '<button class="btn pri" data-act="frgo">Choose a wallpaper</button>'}</div></div><div class="wallx" aria-hidden="true">${pics.map(w => `<img ${src(w)} data-of="${w.id}" alt="">`).join('')}</div></div>`;
+  $('#page').innerHTML = `<div class="fr"><div><h1>Your wallpapers are already here</h1><p>Found ${plural(all().length, 'wallpaper')} from Wallpaper Engine${p ? `, with your ${esc(short(p.name, 30))} playlist` : ''}. Nothing was moved or changed.</p><div class="sheetl"><div class="sr"><div>Start with Windows<small>Your wallpaper comes back when you sign in.</small></div>${sw('start', S.start, 'Start with Windows')}</div></div><div class="row">${p ? `<button class="btn pri" data-act="frplay" data-pl="${p.id}">Play my ${esc(short(p.name, 30))} playlist</button><button class="btn" data-act="frgo">Look around first</button>` : '<button class="btn pri" data-act="frgo">Choose a wallpaper</button>'}</div></div><div class="wallx" aria-hidden="true">${pics.map(w => `<img ${src(w)} data-of="${w.id}" alt="">`).join('')}</div></div>`;
 }
 function render() {
   const v = S.view; closePop(true); closeModal(); closeSheet();
@@ -258,7 +264,7 @@ document.addEventListener('keydown', e => {
   if (e.key.startsWith('Arrow')) { const r = $$('.card:not([hidden])', c.parentElement), i = r.indexOf(c), cols = r.filter(x => x.offsetTop === r[0].offsetTop).length, n = r[i + { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols }[e.key]]; if (n) { e.preventDefault(); $('.shot', n).focus(); n.scrollIntoView({ block: 'nearest' }); } }
 });
 /* previews move on hover */
-document.addEventListener('pointerover', e => { const s = e.target.closest?.('.card .shot'); if (!s || s.dataset.h || still.matches) return; const w = get(s.closest('.card').dataset.id), u = w?.type === 'Video' && !S.bad.has(w.id) && film(w); if (!u) return; s.dataset.h = 1;
+document.addEventListener('pointerover', e => { const s = e.target.closest?.('.card .shot'); if (!s || s.dataset.h || still.matches) return; const w = get(s.closest('.card').dataset.id), u = w && w.type !== 'Picture' && !S.bad.has(w.id) && film(w); if (!u) return; s.dataset.h = 1;
   const t = setTimeout(() => { const v = document.createElement('video'); v.muted = v.loop = v.playsInline = true; v.src = u; dress(v, w.id); v.dataset.dress = w.id; $('img', s).after(v); v.play().then(() => v.classList.add('on')).catch(() => {}); }, 140);
   s.addEventListener('pointerleave', () => { clearTimeout(t); delete s.dataset.h; const v = $('video', s); if (v) { v.removeAttribute('src'); v.load(); v.remove(); } }, { once: true }); });
 document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.removeAttribute('src'); }, true);

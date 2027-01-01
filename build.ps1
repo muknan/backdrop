@@ -8,11 +8,12 @@ $src = "$PSScriptRoot\src"; $obj = "$Out\obj"; New-Item -ItemType Directory -For
 function Run([string]$Exe, [string[]]$With) { $said = & $Exe @With 2>&1; if ($LASTEXITCODE) { $said | Out-Host; throw "$Exe failed ($LASTEXITCODE)" }; $said | Where-Object { "$_" -match 'warning' } | Out-Host }
 
 foreach ($s in 'vs', 'ps') { Run fxc @('/nologo', '/O3', '/T', "${s}_5_0", '/E', $s, '/Vn', "k_$s", '/Fh', "$obj\picture_$s.h", "$src\picture.hlsl") }
+foreach ($s in 'vs', 'y', 'uv', 'mixy', 'mixuv', 'small') { Run fxc @('/nologo', '/O3', '/T', $(if ($s -eq 'vs') { 'vs_5_0' } else { 'ps_5_0' }), '/E', $s, '/Vn', "k_record_$s", '/Fh', "$obj\record_$s.h", "$src\record.hlsl") }
 $cl = '/nologo', '/std:c++20', '/O2', '/GL', '/MT', '/EHsc', '/W4', '/wd4127', '/wd4324', '/guard:cf', '/utf-8', "/I$obj", "/Fo$obj\"
 $link = '/link', '/LTCG', '/MANIFEST:EMBED', "/MANIFESTINPUT:$src\app.manifest", '/OPT:REF', '/OPT:ICF', 'user32.lib', 'gdi32.lib', 'ole32.lib', 'oleaut32.lib', 'uuid.lib'
 $parts = @{
   player   = @{ exe = 'Backdrop Player.exe'; libs = 'd3d11.lib', 'dxgi.lib', 'dxguid.lib', 'dcomp.lib', 'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'psapi.lib', 'runtimeobject.lib', 'windowscodecs.lib', '/SUBSYSTEM:WINDOWS' }
-  copier   = @{ exe = 'Backdrop Copier.exe'; libs = 'd3d11.lib', 'dxgi.lib', 'dxguid.lib', 'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'windowscodecs.lib', '/SUBSYSTEM:WINDOWS' }
+  copier   = @{ exe = 'Backdrop Copier.exe'; libs = 'd3d11.lib', 'dxgi.lib', 'dxguid.lib', 'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'windowscodecs.lib', 'runtimeobject.lib', 'advapi32.lib', 'shell32.lib', '/SUBSYSTEM:WINDOWS' }
   backdrop = @{ exe = 'Backdrop.exe'; libs = 'shell32.lib', 'comctl32.lib', 'dwmapi.lib', 'wtsapi32.lib', 'advapi32.lib', 'comdlg32.lib', 'secur32.lib', '/SUBSYSTEM:WINDOWS' }
   window   = @{ exe = 'Backdrop Window.exe'; libs = 'shell32.lib', 'comctl32.lib', 'dwmapi.lib', 'advapi32.lib', 'dxgi.lib', 'dxguid.lib', 'pdh.lib', 'psapi.lib', 'version.lib', 'runtimeobject.lib', 'winhttp.lib', 'crypt32.lib', '/SUBSYSTEM:WINDOWS' }
   test     = @{ exe = 'enginetest.exe'; libs = 'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'psapi.lib', 'shell32.lib', '/SUBSYSTEM:CONSOLE' }

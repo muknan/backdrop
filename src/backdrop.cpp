@@ -39,7 +39,7 @@ HWND g_me, g_window; HINSTANCE g_inst; HANDLE g_job; UINT g_shellHook, g_taskbar
 std::wstring g_dir; Paper g_now; std::vector<Paper> g_past;                         // what plays, and what this desktop showed before
 Settings g_set; std::map<std::string, Settings> g_papers; std::map<std::string, int> g_used; std::vector<Rule> g_rules;
 bool g_on = true, g_userPaused = false, g_locked = false, g_dark = false, g_saver = false, g_battery = false, g_away = false, g_asleep = false, g_otherApp = false, g_mute = false, g_game = false; std::wstring g_stopFor;
-std::wstring g_trouble; int g_crashes = 0; ULONGLONG g_firstCrash = 0; std::set<std::wstring> g_bad; Paper g_failed; bool g_failedSlow = false; std::wstring g_slow; int g_fails = 0;
+std::wstring g_trouble; int g_crashes = 0; ULONGLONG g_firstCrash = 0; std::set<std::wstring> g_bad; Paper g_failed; const char* g_failedHow = ""; std::wstring g_slow; int g_fails = 0;
 
 /* ---------- the app's settings and how they start out ---------- */
 const Settings kDefault{{"theme", "windows"}, {"fps", "30"}, {"change", "fade"}, {"away", "play"}, {"battery", "saver"}, {"sound", "0"}, {"volume", "40"}, {"quiet", "1"}, {"limit", "10"}, {"mature", "0"},
@@ -123,26 +123,32 @@ struct Player {
 };
 struct Screen {
   std::wstring name; RECT rc{}; HWND still = nullptr; HANDLE stillMem = nullptr; std::unique_ptr<Player> now, next; std::vector<std::unique_ptr<Player>> leaving; bool covered = false; ULONGLONG fadeDone = 0;
-  std::wstring atFile; long long at = 0; ULONGLONG atTick = 0; bool asked = false, swap = false, redo = false;       // where to carry on: in this original, at this moment. swap: the same wallpaper from another file
+  std::wstring atFile, atSrc; long long at = 0; ULONGLONG atTick = 0; bool asked = false, swap = false, redo = false;       // where to carry on: in this original, at this moment. swap: the same wallpaper from another file
 };
 std::vector<std::unique_ptr<Screen>> g_screens; WORD g_ids = 0;
 
 /* ---------- lighter copies: which file to play for a wallpaper ---------- */
+// Scenes and web wallpapers have no original that could be played: for them it is a recording, and its first picture (.jpg) until that is ready.
 struct { HANDLE proc = nullptr; Paper of; std::wstring out; int pct = 0; WPARAM id = 0; bool dropped = false; } g_copy; std::map<std::wstring, int> g_copyFails; std::wstring g_light; bool g_big = false;
+std::map<std::string, std::string> g_options; std::vector<Paper> g_again;          // the artist's options as he wants them, by wallpaper. again: to be recorded anew though they aren't on the desktop
 std::wstring Copies() { return g_dir + L"\\Copies\\"; }
-std::wstring CopyName(const std::wstring& file) {                                  // empty: the original isn't there any more
-  std::wstring st = Stamp(file); long w = 0, h = 0; if (st.empty()) return L""; for (auto& s : g_screens) { w = std::max(w, s->rc.right - s->rc.left); h = std::max(h, s->rc.bottom - s->rc.top); }
-  wchar_t b[96]; swprintf_s(b, L"%s-%s-%ldx%ld-%s", Hash(file).c_str(), st.c_str(), w, h, Widen(Get("fps")).c_str()); return Copies() + b;
+std::wstring Room() { return g_dir + L"\\Recorder"; }                              // where Wallpaper Engine is run from, see record.h
+std::string OptionsOf(const std::wstring& id) { auto i = g_options.find(Narrow(id)); return i == g_options.end() ? "" : i->second; }
+void ReadOptions(const std::string& s) { g_options.clear(); for (auto& l : Split(s, '\n')) { size_t t = l.find('\t'); if (t != std::string::npos && t && t + 1 < l.size()) g_options[l.substr(0, t)] = l.substr(t + 1); } }
+std::wstring CopyName(const Paper& p) {                                            // empty: the original isn't there any more
+  const std::wstring& file = p.file; std::wstring st = Stamp(file); long w = 0, h = 0; if (st.empty()) return L""; for (auto& s : g_screens) { w = std::max(w, s->rc.right - s->rc.left); h = std::max(h, s->rc.bottom - s->rc.top); }
+  wchar_t b[96]; swprintf_s(b, L"%s-%s-%ldx%ld-%s", Hash(file).c_str(), st.c_str(), w, h, Widen(Get("fps")).c_str()); return Copies() + b + (IsLive(file) ? L"-" + Hash(Widen(OptionsOf(p.id))).substr(0, 8) : L"");
 }
-std::wstring LightOf(const std::wstring& file) {
-  if (file.empty() || IsPicture(file)) return L""; std::wstring n = CopyName(file); if (!n.empty()) return Exists(n + L".mp4") ? n + L".mp4" : L"";
-  WIN32_FIND_DATA d; HANDLE h = FindFirstFile((Copies() + Hash(file) + L"-*.mp4").c_str(), &d); if (h == INVALID_HANDLE_VALUE) return L""; FindClose(h); return Copies() + d.cFileName;      // Steam removed it: its copy still plays
+std::wstring LightOf(const Paper& p) {
+  const std::wstring& file = p.file; if (file.empty() || IsPicture(file)) return L""; bool live = IsLive(file); std::wstring n = CopyName(p), best; if (!n.empty()) { if (Exists(n + L".mp4")) return n + L".mp4"; if (!live) return L""; if (Exists(n + L".none") && Exists(n + L".jpg")) return n + L".jpg"; }
+  ULONGLONG at = 0; WIN32_FIND_DATA d; HANDLE h = FindFirstFile((Copies() + Hash(file) + L"-*.mp4").c_str(), &d); if (h != INVALID_HANDLE_VALUE) { do { ULONGLONG t = ((ULONGLONG)d.ftLastWriteTime.dwHighDateTime << 32) + d.ftLastWriteTime.dwLowDateTime; if (!wcsstr(d.cFileName, L".part") && t >= at) { at = t; best = Copies() + d.cFileName; } } while (FindNextFile(h, &d)); FindClose(h); }      // Steam removed it: its copy still plays. Recorded with other options: that one plays until the new one is ready
+  return best.empty() && live && !n.empty() && Exists(n + L".jpg") ? n + L".jpg" : best;
 }
 void Fresh(bool used = false) {                                                    // look again at what there is to play
-  g_light = LightOf(g_now.file); g_big = Num(Own(g_now.id), "zoom", 100) > 130 && Exists(g_now.file);          // zoomed in this far, the original is sharper
+  g_light = LightOf(g_now); g_big = !IsLive(g_now.file) && Num(Own(g_now.id), "zoom", 100) > 130 && Exists(g_now.file);          // zoomed in this far, the original is sharper
   if (used && !g_light.empty()) { HANDLE h = CreateFile(g_light.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr); if (h != INVALID_HANDLE_VALUE) { FILETIME t; GetSystemTimeAsFileTime(&t); SetFileTime(h, nullptr, nullptr, &t); CloseHandle(h); } }       // the ones used least go first
 }
-const std::wstring& Source() { return g_light.empty() || g_big ? g_now.file : g_light; }
+const std::wstring& Source() { return IsLive(g_now.file) || !(g_light.empty() || g_big) ? g_light : g_now.file; }          // empty: still to be recorded, so what was there stays
 
 /* ---------- how the wallpaper looks, as the player wants to hear it ---------- */
 Settings Dressed(bool first) {
@@ -164,8 +170,8 @@ std::unique_ptr<Player> Start(Screen& s) {
   DWORD never = PIPE_NOWAIT; SetNamedPipeHandleState(p->pipe, &never, nullptr, nullptr);          // a stuck player must never hold this process up
   p->proc = Spawn(path, args, g_job, rd); DWORD err = GetLastError(); CloseHandle(rd); if (!p->proc) { Log(L"the player could not start (%lu)", err); return nullptr; } if (ULONGLONG t = GetTickCount64() - p->since; t > 1000) Log(L"Windows needed %llu ms to start the player", t);
   p->Say("open", Narrow(p->file)); for (auto& [k, v] : Dressed(g_screens.empty() || g_screens[0].get() == &s)) p->Set(k, v);
-  if (resume) p->Say("at", std::to_string(s.at + (s.swap ? (long long)((GetTickCount64() - s.atTick + 450) * Num(Own(g_now.id), "speed", 100) / 100) : 0)));        // the new one needs about that long to get ready
-  std::string change = Get("change"); p->Say("enter", resume && (s.still || s.swap) ? s.swap ? "fade 400" : "fade 200" : g_set.count("enter") ? g_set["enter"] : change == "slow" ? "fade 2200" : change == "slide" ? "slide 650" : change == "none" ? "none" : "fade 700"); p->Say("go");
+  bool anew = IsLive(g_now.file) && s.atSrc != p->file; if (resume && !anew) p->Say("at", std::to_string(s.at + (s.swap ? (long long)((GetTickCount64() - s.atTick + 450) * Num(Own(g_now.id), "speed", 100) / 100) : 0)));        // the new one needs about that long to get ready
+  std::string change = Get("change"); p->Say("enter", resume && (s.still || s.swap) ? anew ? "fade 900" : s.swap ? "fade 400" : "fade 200" : g_set.count("enter") ? g_set["enter"] : change == "slow" ? "fade 2200" : change == "slide" ? "slide 650" : change == "none" ? "none" : "fade 700"); p->Say("go");
   s.swap = false; SetTimer(g_me, T_SLOW, 1000, nullptr); return p;
 }
 
@@ -213,8 +219,9 @@ bool Covered(const RECT& area) {
 bool Quiet() { return g_locked || g_dark || g_away || g_asleep; }                  // nobody can see any screen
 bool Saving() { std::string b = Get("battery"); return (g_saver && b != "play") || (g_battery && b == "always"); }
 bool Open(const Screen& s) { return g_on && !g_userPaused && !Saving() && !g_otherApp && g_stopFor.empty() && !s.covered && !Quiet(); }          // something may move on this screen now
-bool Wanted(const Screen& s) { return !g_now.file.empty() && g_trouble.empty() && Open(s); }
-bool Resting(const Screen& s) { return s.still && s.atFile == g_now.file && IsPicture(g_now.file); }          // a picture needs nothing running once it is there
+bool There(const Screen& s) { return (s.still && s.atFile == g_now.file) || (s.now && s.now->shown && s.now->of.file == g_now.file); }
+bool Wanted(const Screen& s) { return !g_now.file.empty() && g_trouble.empty() && (Open(s) || (g_on && !g_userPaused && !s.covered && !Quiet() && !There(s) && (!s.next || s.next->of.file == g_now.file))); }       // one he chooses while nothing may move comes all the same, and then stands still
+bool Resting(const Screen& s) { return s.still && s.atFile == g_now.file && IsPicture(Source()); }          // a picture needs nothing running once it is there
 void Tray(); void CopySoon(); void Round();
 void Settle() {
   if (!g_lists.empty()) SetTimer(g_me, T_ROUND, 60, nullptr);                      // is it a playlist's turn? Asked again whenever something changed
@@ -222,7 +229,8 @@ void Settle() {
   for (auto& p : g_screens) { Screen& s = *p;
     if (!g_on || g_now.file.empty()) { for (auto* q : {&s.now, &s.next}) if (*q) { (*q)->Quit(); s.leaving.push_back(std::move(*q)); } DropStill(s); s.atFile.clear(); s.asked = s.swap = false; if (s.stillMem) { CloseHandle(s.stillMem); s.stillMem = nullptr; } continue; }
     bool want = Wanted(s), other = s.now && s.now->file != src; moving |= want && !Resting(s);
-    if (want) {
+    if (want && src.empty() && Open(s)) { if (s.now && !s.now->quitting && s.now->paused) { s.now->Say("play"); s.now->paused = false; } }                // it is being recorded
+    else if (want && !src.empty()) {
       if (s.next && s.next->file != src && !s.next->shown) { s.next->Quit(); s.leaving.push_back(std::move(s.next)); }     // another one was chosen meanwhile: the last one wins, after any fade already running
       if (!s.next && other && s.now->of.file == g_now.file && s.now->shown && !s.now->quitting && !s.now->paused && !s.swap) { if (!s.asked) { s.asked = true; s.now->Say("where"); } }      // the same wallpaper from its lighter copy: first ask where it is
       else if (!s.next && !Resting(s) && (!s.now || s.now->quitting || other)) { s.next = Start(s); if (!s.next && !Desk()) SetTimer(g_me, T_DESK, 500, nullptr); }
@@ -233,11 +241,11 @@ void Settle() {
     }
   }
   if (park) SetTimer(g_me, T_PARK, kPark, nullptr); else KillTimer(g_me, T_PARK);
-  bool sure = g_on && !g_now.file.empty() && !Quiet() && (moving || !IsPicture(g_now.file)); if (sure) SetCoalescableTimer(g_me, T_SURE, 5000, nullptr, 2500); else KillTimer(g_me, T_SURE);      // should Windows ever miss telling us something, it is put right within seconds
+  bool sure = g_on && !g_now.file.empty() && !Quiet() && (moving || !IsPicture(src)); if (sure) SetCoalescableTimer(g_me, T_SURE, 5000, nullptr, 2500); else KillTimer(g_me, T_SURE);      // should Windows ever miss telling us something, it is put right within seconds
   CopySoon(); Tray();
 }
 void Dress() {                                                                     // tell the players what changed about the looks or the sound
-  bool photo = IsPicture(g_now.file), again = false;
+  bool photo = IsPicture(Source()), again = false;
   for (auto& p : g_screens) { Screen& s = *p; auto want = Dressed(p == g_screens[0]); bool any = false; for (auto* q : {&s.now, &s.next}) if (*q && !(*q)->quitting && (*q)->of.id == g_now.id) for (auto& [k, v] : want) any |= (*q)->Set(k, v) && k != "vol" && k != "quiet";
     if (photo && any) { s.redo = s.stillMem != nullptr; SetTimer(g_me, T_REST, kRest, nullptr); } if (Resting(s) && !s.now && !s.next) { s.atFile.clear(); again = true; } }                 // its picture was already resting: draw it anew
   if (again) Settle();
@@ -288,23 +296,27 @@ void Screens() {                                                                
 
 void Step(int d); void Changed();
 void Say(const std::wstring& title, const std::wstring& text) { if (!g_tray.cbSize || (g_window && IsWindowVisible(g_window) && !IsIconic(g_window))) return; auto n = g_tray; n.uFlags = NIF_INFO; n.dwInfoFlags = NIIF_NONE | NIIF_RESPECT_QUIET_TIME; wcsncpy_s(n.szInfoTitle, title.c_str(), _TRUNCATE); wcsncpy_s(n.szInfo, text.c_str(), _TRUNCATE); Shell_NotifyIcon(NIM_MODIFY, &n); }        // the window says it itself
+void Failed(const Paper& of, const char* how, const Paper* kept) {                 // kept: what stays on the desktop instead
+  bool rolled = !of.list.empty() && g_rolled == of.id, closed = !strcmp(how, "open"); g_bad.insert(of.file); g_failed = of; g_failedHow = how; g_fails++;
+  Say(L"Can't play " + of.title, (!strcmp(how, "slow") ? L"It took too long to start." : closed ? L"Backdrop can't record it while Wallpaper Engine is open." : !strcmp(how, "none") ? L"Backdrop needs Wallpaper Engine to record it." : !strcmp(how, "record") ? L"It couldn't be recorded." : L"Windows can't open this file.") + std::wstring(kept ? L" Your last wallpaper is still on." : L""));
+  if (kept) { g_now = *kept; if (!g_past.empty() && g_past.back().file == g_now.file) g_past.pop_back(); Fresh(); SaveSoon(); Settle(); if (rolled) Step(1); } else { g_trouble = !strcmp(how, "slow") ? L"it took too long to start" : closed ? L"Wallpaper Engine is open" : !strcmp(how, "none") ? L"Wallpaper Engine isn't installed" : !strcmp(how, "record") ? L"it couldn't be recorded" : L"this file can't be played"; if (!of.list.empty()) Step(1); Tray(); }              // a playlist goes on with its next one. Those that failed aren't tried again, so this ends
+}
 void Fail(Screen& s, Player& q, const std::wstring& why, bool slow = false) {                         // the one that was playing stays; nothing is tried over and over
   bool next = s.next.get() == &q, mine = q.of.file == g_now.file, copy = q.file != q.of.file; Paper of = q.of; Log(L"can't play: %s%s", why.c_str(), copy ? L" (the lighter copy)" : L""); std::wstring file = q.file;
   q.Quit(); s.leaving.push_back(std::move(next ? s.next : s.now)); s.asked = s.swap = false; if (!mine) return;
-  if (copy) { TerminateProcess(s.leaving.back()->proc, 1); WaitForSingleObject(s.leaving.back()->proc, 500); DeleteFile(file.c_str()); g_copyFails[of.file]++; Fresh(); if (Exists(of.file)) return Settle(); }                // a damaged copy: back to the original
-  bool kept = next && s.now && !s.now->quitting && s.now->of.file != of.file, rolled = !of.list.empty() && g_rolled == of.id; g_bad.insert(of.file); g_failed = of; g_failedSlow = slow; g_fails++; Say(L"Can't play " + of.title, (slow ? L"It took too long to start." : L"Windows can't open this file.") + std::wstring(kept ? L" Your last wallpaper is still on." : L""));
-  if (kept) { g_now = s.now->of; if (!g_past.empty() && g_past.back().file == g_now.file) g_past.pop_back(); Fresh(); SaveSoon(); Settle(); if (rolled) Step(1); } else { g_trouble = why; if (!of.list.empty()) Step(1); Tray(); }              // a playlist goes on with its next one. Those that failed aren't tried again, so this ends
+  if (copy) { TerminateProcess(s.leaving.back()->proc, 1); WaitForSingleObject(s.leaving.back()->proc, 500); DeleteFile(file.c_str()); g_copyFails[of.file]++; Fresh(); if (Exists(of.file) && (!IsLive(of.file) || g_copyFails[of.file] < 2)) return Settle(); }                // a damaged copy: back to the original
+  Paper was = next && s.now && !s.now->quitting && s.now->of.file != of.file ? s.now->of : Paper{}; Failed(of, slow ? "slow" : "", was.file.empty() ? nullptr : &was);
 }
 void OnPlayer(WPARAM w, LPARAM v) {
   WORD ev = LOWORD(w), id = HIWORD(w);
   for (auto& p : g_screens) { Screen& s = *p; Player* q = s.now && s.now->id == id ? s.now.get() : s.next && s.next->id == id ? s.next.get() : nullptr; if (!q || q->quitting) continue;
     if (ev == PE_WINDOW) q->wnd = (HWND)v;
-    else if (ev == PE_FAILED) { wchar_t b[80]; swprintf_s(b, L"this file can't be played (%08X)", (unsigned)v); return Fail(s, *q, b); }
+    else if (ev == PE_FAILED) { wchar_t b[80]; swprintf_s(b, L"error %08X", (unsigned)v); return Fail(s, *q, b); }
     else if (ev == PE_SHOWN) { q->shown = true; g_slow.clear(); s.fadeDone = GetTickCount64() + v + 120; SetTimer(g_me, T_FADE, (UINT)v + 130, nullptr); Log(L"playing %s after %llu ms", q->file.substr(q->file.rfind(L'\\') + 1).c_str(), GetTickCount64() - q->since); if (IsPicture(q->file)) SetTimer(g_me, T_REST, (UINT)v + kRest, nullptr); Tray(); }
-    else if (ev == PE_AT && q == s.now.get()) { s.asked = false; if (q->file == Source() || q->of.file != g_now.file) return; s.at = v; s.atFile = q->of.file; s.atTick = GetTickCount64(); s.swap = true; return Settle(); }
+    else if (ev == PE_AT && q == s.now.get()) { s.asked = false; if (q->file == Source() || q->of.file != g_now.file) return; s.at = v; s.atFile = q->of.file; s.atSrc = q->file; s.atTick = GetTickCount64(); s.swap = true; return Settle(); }
     else if (ev == PE_STILL && q == s.now.get()) {
       bool old = s.redo; s.redo = false; if (old) SetTimer(g_me, T_REST, kRest, nullptr);                            // it was changed while the picture was being taken
-      else { s.at = v; s.atFile = q->of.file; if ((!Wanted(s) || IsPicture(q->file)) && g_on) { ShowStill(s, q->wnd); s.now->Quit(); s.leaving.push_back(std::move(s.now)); Log(L"video process ended, still picture at %lld ms", s.at); } }
+      else { s.at = v; s.atFile = q->of.file; s.atSrc = q->file; if ((!Wanted(s) || IsPicture(q->file)) && g_on) { ShowStill(s, q->wnd); s.now->Quit(); s.leaving.push_back(std::move(s.now)); Log(L"video process ended, still picture at %lld ms", s.at); } }
       if (s.stillMem) { CloseHandle(s.stillMem); s.stillMem = nullptr; }
     } }
 }
@@ -321,25 +333,38 @@ std::vector<CopyFile> AllCopies() { std::vector<CopyFile> o; WIN32_FIND_DATA d; 
 bool IsCopy(const std::wstring& n) { return n.size() > 4 && !_wcsicmp(n.c_str() + n.size() - 4, L".mp4") && n.find(L".part") == std::wstring::npos; }
 void Trim() {                                                                      // inside the limit he chose: the ones used least go first, never the one on the desktop
   auto all = AllCopies(); std::sort(all.begin(), all.end(), [](auto& a, auto& b) { return a.used < b.used; }); ULONGLONG sum = 0, most = (ULONGLONG)(std::max(1., atof(Get("limit").c_str())) * 1073741824.); for (auto& c : all) sum += c.size;
-  for (auto& c : all) { if (sum <= most) break; if (!IsCopy(c.name) || Copies() + c.name == g_light) continue; if (DeleteFile((Copies() + c.name).c_str())) { sum -= c.size; Log(L"removed a lighter copy to stay inside the limit"); } }
+  for (auto& c : all) { if (sum <= most) break; if (!(IsCopy(c.name) || c.name.ends_with(L".jpg")) || Copies() + c.name == g_light) continue; if (DeleteFile((Copies() + c.name).c_str())) { sum -= c.size; Log(L"removed a lighter copy to stay inside the limit"); } }
 }
-bool CopyWanted() {
-  if (!kCopy || !g_on || g_now.file.empty() || !g_trouble.empty() || IsPicture(g_now.file) || !g_light.empty() || g_copy.proc || Quiet() || g_game || Saving() || g_bad.count(g_now.file)) return false;
-  auto f = g_copyFails.find(g_now.file); if (f != g_copyFails.end() && f->second > 1) return false; std::wstring n = CopyName(g_now.file); return !n.empty() && !Exists(n + L".none");
+bool Made(const Paper& p, std::wstring& n) { n = CopyName(p); return n.empty() || Exists(n + L".mp4") || (Exists(n + L".none") && (!IsLive(p.file) || Exists(n + L".jpg"))); }         // there is nothing to do for it. n: what it is called
+bool CopyWanted(Paper& p, std::wstring& n) {                                       // what to work on next: the one on the desktop, then the ones to be recorded again
+  std::erase_if(g_again, [&](auto& a) { return Made(a, n); }); if (!kCopy || Quiet() || g_game) return false; bool live = IsLive(g_now.file); auto f = g_copyFails.find(g_now.file);
+  if (g_on && !g_now.file.empty() && g_trouble.empty() && !IsPicture(g_now.file) && (live ? g_light.empty() || !Saving() : g_light.empty() && !Saving()) && !g_bad.count(g_now.file) && (f == g_copyFails.end() || f->second < 2) && !Made(g_now, n)) { p = g_now; return true; }
+  if (g_again.empty()) return false; p = g_again[0]; n = CopyName(p); return true;
 }
-void CopySoon() { static std::wstring of; if (!CopyWanted()) { KillTimer(g_me, T_COPY); of.clear(); } else if (of != g_now.file) { of = g_now.file; SetTimer(g_me, T_COPY, kCopy, nullptr); } }
+void CopySoon() {
+  static std::wstring of; Paper p; std::wstring n; bool want = CopyWanted(p, n); if (want && g_copy.proc && n != g_copy.out && p.id == g_now.id && IsLive(p.file) && (g_light.empty() || g_copy.of.id == p.id)) DropCopy();         // he is waiting for this one, or wants it recorded differently
+  if (!want || g_copy.proc) { KillTimer(g_me, T_COPY); of.clear(); } else if (of != n) { of = n; SetTimer(g_me, T_COPY, IsLive(p.file) ? std::min(kCopy, 350u) : kCopy, nullptr); }
+}
+std::wstring EngineFor(const std::wstring& file) { size_t a = file.find(L"\\steamapps\\"); return a == std::wstring::npos ? L"-" : file.substr(0, a) + L"\\steamapps\\common\\wallpaper_engine"; }        // Steam keeps a program and its Workshop items on the same drive
 void Copy() {
-  KillTimer(g_me, T_COPY); if (!CopyWanted()) return; std::wstring n = CopyName(g_now.file); CreateDirectory(Copies().c_str(), nullptr); long w = 0, h = 0; for (auto& s : g_screens) { w = std::max(w, s->rc.right - s->rc.left); h = std::max(h, s->rc.bottom - s->rc.top); }
+  KillTimer(g_me, T_COPY); Paper p; std::wstring n; if (g_copy.proc || !CopyWanted(p, n)) return; bool live = IsLive(p.file); CreateDirectory(Copies().c_str(), nullptr); long w = 0, h = 0; for (auto& s : g_screens) { w = std::max(w, s->rc.right - s->rc.left); h = std::max(h, s->rc.bottom - s->rc.top); }
   wchar_t exe[MAX_PATH * 2]; GetModuleFileName(nullptr, exe, _countof(exe)); std::wstring path = exe; path = path.substr(0, path.rfind(L'\\') + 1) + L"Backdrop Copier.exe"; static WPARAM ids = 0;
-  std::wstring args = L"\"" + path + L"\" copy \"" + g_now.file + L"\" \"" + n + L".mp4\" " + std::to_wstring(w) + L" " + std::to_wstring(h) + L" " + Widen(Get("fps")) + L" " + std::to_wstring((UINT64)g_me) + L" " + std::to_wstring(++ids);
-  HANDLE proc = Spawn(path, args, g_job, nullptr, BELOW_NORMAL_PRIORITY_CLASS); if (!proc) { Log(L"the copier could not start (%lu)", GetLastError()); g_copyFails[g_now.file] = 9; return; }
-  g_copy = {proc, g_now, n, 0, ids, false}; Log(L"making a lighter copy"); Tray();
+  std::wstring args = L"\"" + path + (live ? L"\" record \"" : L"\" copy \"") + p.file + L"\" \"" + n + L".mp4\" " + std::to_wstring(w) + L" " + std::to_wstring(h) + L" " + Widen(Get("fps")) + L" " + std::to_wstring((UINT64)g_me) + L" " + std::to_wstring(++ids);
+  if (live) { std::string o = OptionsOf(p.id); std::wstring f = g_dir + L"\\recording.txt", pic = g_dir + L"\\Pictures"; if (!o.empty()) WriteAll(f, o); CreateDirectory(pic.c_str(), nullptr); args += L" \"" + EngineFor(p.file) + L"\" \"" + Room() + L"\" \"" + (o.empty() ? L"-" : f) + L"\" \"" + pic + L"\\" + Hash(p.file) + L"-" + Stamp(p.file) + L".jpg\""; }
+  HANDLE proc = Spawn(path, args, g_job, nullptr, BELOW_NORMAL_PRIORITY_CLASS); if (!proc) { Log(L"the copier could not start (%lu)", GetLastError()); g_copyFails[p.file] = 9; g_again.clear(); return; }
+  g_copy = {proc, p, n, 0, ids, false}; Log(live ? L"recording" : L"making a lighter copy"); Tray();
+}
+void Unrecorded(const Paper& of, const char* how) {                                // nothing came of it
+  if (std::erase_if(g_again, [&](auto& a) { return a.id == of.id; }) && of.id != g_now.id) { g_failed = of; g_failedHow = how; g_fails++; return; } if (of.id != g_now.id) return;
+  if (!g_light.empty()) { g_copyFails[of.file] = 9; g_failed = of; g_failedHow = how; g_fails++; return; }                           // its last recording, or its first picture, stays
+  Paper was; for (auto& s : g_screens) if (was.file.empty()) { if (s->next && s->next->shown && s->next->of.file != of.file) was = s->next->of; else if (s->now && !s->now->quitting && s->now->of.file != of.file) was = s->now->of; else if (s->still && s->atFile != of.file && !g_past.empty() && g_past.back().file == s->atFile) was = g_past.back(); } Failed(of, how, was.file.empty() ? nullptr : &was);
 }
 void Copied() {
-  DWORD code = 0; GetExitCodeProcess(g_copy.proc, &code); CloseHandle(g_copy.proc); g_copy.proc = nullptr; std::wstring f = g_copy.of.file; Log(L"lighter copy: %s", code == PX_OK ? L"ready" : code == PX_ENOUGH ? L"not needed" : g_copy.dropped ? L"stopped for now" : L"failed");
-  if (code == PX_ENOUGH) { HANDLE h = CreateFile((g_copy.out + L".none").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); if (h != INVALID_HANDLE_VALUE) CloseHandle(h); } else if (code != PX_OK) { DeleteFile((g_copy.out + L".mp4.part.mp4").c_str()); if (!g_copy.dropped) g_copyFails[f]++; }
-  else { std::wstring keep = g_copy.out.substr(g_copy.out.rfind(L'\\') + 1), stamp = keep.substr(0, keep.find(L'-', keep.find(L'-') + 1)), hash = Hash(f); for (auto& c : AllCopies()) if (c.name.starts_with(hash) && !c.name.starts_with(stamp)) DeleteFile((Copies() + c.name).c_str()); }     // the video itself was replaced: its old copies go
-  Fresh(true); Trim(); Settle();
+  DWORD code = 0; GetExitCodeProcess(g_copy.proc, &code); CloseHandle(g_copy.proc); g_copy.proc = nullptr; std::wstring f = g_copy.of.file; bool live = IsLive(f); const char* how = nullptr; if (live) Unlink(Room()); Log(live ? L"recording: %s" : L"lighter copy: %s", code == PX_OK ? L"ready" : code == PX_ENOUGH ? L"not needed" : g_copy.dropped ? L"stopped for now" : L"failed");
+  if (live && code != PX_OK && code != PX_ENOUGH) { DeleteFile((g_copy.out + L".mp4.take.part.mp4").c_str()); DeleteFile((g_copy.out + L".mp4.part.mp4").c_str()); if (!g_copy.dropped) { if (code == PX_ENGINE_OPEN) how = "open"; else if (code == PX_NO_ENGINE) how = "none"; else if (++g_copyFails[f] > 1) how = "record"; } }
+  else if (code == PX_ENOUGH) { HANDLE h = CreateFile((g_copy.out + L".none").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); if (h != INVALID_HANDLE_VALUE) CloseHandle(h); } else if (code != PX_OK) { DeleteFile((g_copy.out + L".mp4.part.mp4").c_str()); if (!g_copy.dropped) g_copyFails[f]++; }
+  else { std::wstring keep = g_copy.out.substr(g_copy.out.rfind(L'\\') + 1), stamp = keep.substr(0, keep.find(L'-', keep.find(L'-') + 1)), hash = Hash(f); for (auto& c : AllCopies()) if (c.name.starts_with(hash) && !c.name.starts_with(stamp)) DeleteFile((Copies() + c.name).c_str()); if (live) DeleteFile((g_copy.out + L".jpg").c_str()); }     // the video itself was replaced: its old copies go
+  Fresh(true); Trim(); if (how) Unrecorded(g_copy.of, how); Settle();
 }
 void Gone() {                                                                      // some player process has ended
   bool again = false; MSG m; while (PeekMessage(&m, g_me, WM_BD_PLAYER, WM_BD_PLAYER, PM_REMOVE)) OnPlayer(m.wParam, m.lParam);             // its last words first
@@ -382,7 +407,7 @@ void Play(Paper p, bool back = false) {                                         
   if (!back && g_on && !g_now.file.empty() && p.id != g_now.id && !Starting()) { g_past.push_back(g_now); if (g_past.size() > 50) g_past.erase(g_past.begin()); }
   g_now = std::move(p); g_on = true; Again(); g_bad.erase(g_now.file); if (!g_auto) g_used[Narrow(g_now.id)]++; g_copyFails.erase(g_now.file); Shown(); Due(); Fresh(true); SaveSoon(); Settle(); Dress();
 }
-bool Playable(const Paper& p) { return !p.file.empty() && p.id != g_now.id && !g_bad.count(p.file) && (Exists(p.file) || !LightOf(p.file).empty()); }
+bool Playable(const Paper& p) { return !p.file.empty() && p.id != g_now.id && !g_bad.count(p.file) && (Exists(p.file) || !LightOf(p).empty()); }
 Paper Pick(List& l, int d) {                                                       // the playlist's next one: in order, or any that wasn't shown yet in this round
   int n = (int)l.items.size(), at = -1; if (!n) return {}; if (l.shuffle && d > 0) {
     static std::mt19937 dice{std::random_device{}()}; auto& seen = g_seen[l.id];
@@ -406,7 +431,7 @@ void Round() {                                                                  
     g_slot = cur; SaveSoon(); Log(cur.empty() ? L"a playlist's hours are over" : L"a playlist's hours begin");
     if (!cur.empty()) { if (g_now.list != cur) { if (g_by.empty()) g_before = g_now; g_by = cur; PlayList(*ListOf(cur)); } }
     else if (!g_by.empty()) { Paper p = g_before; bool ours = g_now.list == g_by; g_by.clear(); g_before = {}; if (ours && Playable(p)) Play(p); }          // what was on before comes back
-  } else if (on && g_due && now >= g_due) { Due(); Step(1); }
+  } else if (on && g_due && now >= g_due) { Due(); std::erase_if(g_bad, [](auto& f) { return IsLive(f); }); Step(1); }          // what couldn't be recorded then may be possible now
   g_auto = false; SYSTEMTIME t; GetLocalTime(&t); long long next = hours ? 3600500 - (t.wMinute * 60 + t.wSecond) * 1000 - t.wMilliseconds : 0; if (g_due && ListOf(g_now.list)) { long long left = std::clamp(g_due - Now(), 50ll, 3600000ll); next = next ? std::min(next, left) : left; }
   if (next) SetCoalescableTimer(g_me, T_ROUND, (UINT)next, nullptr, (ULONG)std::min<long long>(next / 20, 3000)); else KillTimer(g_me, T_ROUND);
 }
@@ -482,13 +507,13 @@ void Menu(POINT at) {
 std::string State() {                                                              // everything the window shows, as JSON
   auto b = [](bool v) { return v ? "true" : "false"; }; auto paper = [](const Paper& p) { return "{\"id\":" + Quoted(p.id) + ",\"title\":" + Quoted(p.title) + ",\"file\":" + Quoted(p.file) + "}"; }; auto map = [](const Settings& s) { std::string o; for (auto& [k, v] : s) o += (o.empty() ? "" : ",") + Quoted(k) + ":" + Quoted(v); return "{" + o + "}"; };
   bool covered = !g_screens.empty(), busy = Starting(); std::string pids; for (auto& s : g_screens) { covered &= s->covered; for (auto* q : {&s->now, &s->next}) if (*q) pids += "," + std::to_string(GetProcessId((*q)->proc)); }
-  Settings all = kDefault; for (auto& [k, v] : g_set) all[k] = v; std::string light, none, papers, used, rules, taken; ULONGLONG bytes = 0; std::set<std::wstring> seen;
-  for (auto& c : AllCopies()) { bytes += c.size; bool copy = IsCopy(c.name); std::wstring h = c.name.substr(0, 16); if (copy) { if (seen.insert(h).second) light += "," + Quoted(h) + ":" + Quoted(c.name); } else if (c.name.ends_with(L".none")) none += "," + Quoted(h); }
+  Settings all = kDefault; for (auto& [k, v] : g_set) all[k] = v; std::string films, again, light, none, papers, used, rules, taken; ULONGLONG bytes = 0; std::set<std::wstring> seen;
+  for (auto& c : AllCopies()) { bytes += c.size; bool copy = IsCopy(c.name); std::wstring h = c.name.substr(0, 16); if (copy) { films += "," + Quoted(c.name); if (seen.insert(h).second) light += "," + Quoted(h) + ":" + Quoted(c.name); } else if (c.name.ends_with(L".none")) none += "," + Quoted(h); }
   for (auto& [k, v] : g_papers) if (!v.empty()) papers += "," + Quoted(k) + ":" + map(v); for (auto& [k, v] : g_used) used += "," + Quoted(k) + ":" + std::to_string(v); for (auto& k : g_taken) taken += "," + Quoted(k);
   for (auto& r : g_rules) rules += ",{\"exe\":" + Quoted(r.exe) + ",\"app\":" + Quoted(r.name) + ",\"when\":\"" + (r.front ? "front" : "open") + "\",\"then\":\"" + (r.mute ? "mute" : "stop") + "\"}"; auto list = [](std::string s) { return s.empty() ? s : s.substr(1); };
-  std::string why = Quiet() ? "locked" : !g_stopFor.empty() ? "rule" : Saving() ? "battery" : covered ? "covered" : g_otherApp ? "app" : "";
+  for (auto& a : g_again) again += "," + Quoted(a.id); std::string why = Quiet() ? "locked" : !g_stopFor.empty() ? "rule" : Saving() ? "battery" : covered ? "covered" : g_otherApp ? "app" : "";
   return std::string("{\"on\":") + b(g_on) + ",\"paused\":" + b(g_userPaused) + ",\"why\":\"" + why + "\",\"rule\":" + Quoted(g_stopFor) + ",\"now\":" + (g_now.file.empty() ? "null" : paper(g_now)) + ",\"list\":" + Quoted(g_now.list) + ",\"due\":" + std::to_string(g_due) + ",\"busy\":" + b(busy) + ",\"trouble\":" + Quoted(g_trouble)
-    + ",\"fails\":" + std::to_string(g_fails) + ",\"failed\":" + paper(g_failed) + ",\"slow\":" + (g_failedSlow ? "true" : "false") + ",\"copy\":" + (g_copy.proc ? "{\"id\":" + Quoted(g_copy.of.id) + ",\"key\":" + Quoted(Hash(g_copy.of.file)) + ",\"pct\":" + std::to_string(g_copy.pct) + "}" : "null") + ",\"light\":{" + list(light) + "},\"none\":[" + list(none) + "],\"bytes\":" + std::to_string(bytes)
+    + ",\"fails\":" + std::to_string(g_fails) + ",\"failed\":" + paper(g_failed) + ",\"how\":\"" + g_failedHow + "\",\"again\":[" + list(again) + "],\"films\":[" + list(films) + "],\"copy\":" + (g_copy.proc ? "{\"id\":" + Quoted(g_copy.of.id) + ",\"key\":" + Quoted(Hash(g_copy.of.file)) + ",\"pct\":" + std::to_string(g_copy.pct) + ",\"live\":" + b(IsLive(g_copy.of.file)) + "}" : "null") + ",\"light\":{" + list(light) + "},\"none\":[" + list(none) + "],\"bytes\":" + std::to_string(bytes)
     + ",\"set\":" + map(all) + ",\"def\":" + map(kDefault) + ",\"papers\":{" + list(papers) + "},\"used\":{" + list(used) + "},\"rules\":[" + list(rules) + "],\"taken\":[" + list(taken) + "],\"start\":" + b(Starts()) + ",\"other\":" + b(OtherEngine()) + ",\"past\":" + std::to_string(g_past.size()) + ",\"pids\":[" + std::to_string(GetCurrentProcessId()) + pids + "]}";
 }
 
@@ -503,6 +528,8 @@ void Order(const std::wstring& text) {
   std::string all = Narrow(text); size_t nl = all.find('\n'); std::string head = all.substr(0, nl); auto c = Split(head, '\t'); std::vector<std::string> rest; if (nl != std::string::npos) for (auto& l : Split(all.substr(nl + 1), '\n')) if (!l.empty()) rest.push_back(l);
   const std::string& w = c[0];
   if (w == "show") { Paper p = Unline(c, 1); if (!p.file.empty()) Play(p); }
+  else if (w == "options") { std::string s = nl == std::string::npos ? "" : all.substr(nl + 1); if (s != ReadAll(g_dir + L"\\options.txt")) { WriteAll(g_dir + L"\\options.txt", s); ReadOptions(s); g_copyFails.erase(g_now.file); Fresh(); Settle(); } }
+  else if (w == "record") { Paper p = Unline(c, 1); p.list.clear(); g_copyFails.erase(p.file); if (IsLive(p.file) && std::none_of(g_again.begin(), g_again.end(), [&](auto& a) { return a.id == p.id; })) g_again.push_back(p); CopySoon(); }
   else if (w == "lists") NewLists(nl == std::string::npos ? "" : all.substr(nl + 1));
   else if (w == "playlist" && c.size() > 1) { if (List* l = ListOf(Widen(c[1]))) PlayList(*l); }
   else if (w == "order") WriteAll(g_dir + L"\\order.txt", nl == std::string::npos ? "" : all.substr(nl + 1));
@@ -510,7 +537,7 @@ void Order(const std::wstring& text) {
   else if (w == "sets") { for (auto& l : rest) { auto q = Split(l, '\t'); if (q.size() > 1) Set(q[0], q[1]); } }
   else if (w == "rules") { g_rules.clear(); for (auto& l : rest) { Rule r = ToRule(Split(l, '\t'), 0); if (!r.exe.empty()) g_rules.push_back(r); } SaveSoon(); Look(); }
   else if (w == "forget" && c.size() > 1) { std::wstring id = Widen(c[1]); std::erase_if(g_past, [&](auto& p) { return p.id == id; }); SaveSoon(); }
-  else if (w == "clear") { DropCopy(); std::wstring was = g_light; g_light.clear(); for (auto& f : AllCopies()) DeleteFile((Copies() + f.name).c_str()); g_light = was; Fresh(); g_copyFails.clear(); if (g_light.empty()) g_copyFails[g_now.file] = 9; Settle(); }      // the one on the desktop carries on from its original, and gets a new copy the next time it is chosen
+  else if (w == "clear") { DropCopy(); std::wstring was = g_light; bool live = IsLive(g_now.file); g_light.clear(); for (auto& f : AllCopies()) if (!live || Copies() + f.name != was) DeleteFile((Copies() + f.name).c_str()); g_light = was; Fresh(); g_copyFails.clear(); if (g_light.empty()) g_copyFails[g_now.file] = 9; Settle(); }      // the one on the desktop carries on from its original, and gets a new copy the next time it is chosen
   else if (w == "keys" && c.size() > 1) Keys(c[1] == "on");
   else {
     size_t a = head.find(' '); std::string v = head.substr(0, a), r = a == std::string::npos ? "" : head.substr(a + 1); if (v != "tell") Log(L"asked: %s", Widen(v).c_str());
@@ -527,11 +554,11 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   if (m == g_taskbarCreated && g_taskbarCreated) { Log(L"Explorer restarted"); AddTray(); for (auto& s : g_screens) s->still = nullptr; SetTimer(h, T_DESK, 200, nullptr); return 0; }
   switch (m) {
     case WM_BD_PLAYER: OnPlayer(w, l); return 0;
-    case WM_BD_COPY: if (g_copy.proc && g_copy.id == w && g_copy.pct != (int)l) { g_copy.pct = (int)l; Changed(); } return 0;
+    case WM_BD_COPY: if (l == kSeen) { if (g_copy.proc && g_copy.id == w && g_copy.of.id == g_now.id) { Fresh(); Settle(); } } else if (g_copy.proc && g_copy.id == w && g_copy.pct != (int)l) { g_copy.pct = (int)l; Changed(); } return 0;
     case WM_HOTKEY: if (w >= 1 && w <= _countof(kKeys)) { std::string k = kKeys[w - 1]; Log(L"shortcut: %s", Widen(k).c_str()); if (k == "next") Step(1); else if (k == "prev") Back(); else if (k == "pause") Toggle(); else if (k == "open") OpenWindow(); else if (k == "mute") Set("sound", Get("sound") == "1" ? "0" : "1"); else Turn(!g_on); Changed(); } return 0;
     case WM_TIMER:
       switch (w) { case T_LOOK: Look(); break; case T_PARK: KillTimer(h, T_PARK); for (auto& s : g_screens) if (!Wanted(*s)) Park(*s); break; case T_FADE: Faded(); break; case T_SLOW: Slow(); break; case T_SURE: Look(); break; case T_ROUND: Round(); break; case T_SAVE: Save(); break; case T_COPY: Copy(); break;
-        case T_REST: KillTimer(h, T_REST); if (IsPicture(g_now.file)) for (auto& s : g_screens) if (!s->next) Park(*s); break; case T_SWAP: KillTimer(h, T_SWAP); Fresh(); Settle(); break;
+        case T_REST: KillTimer(h, T_REST); if (IsPicture(Source())) for (auto& s : g_screens) if (!s->next) Park(*s); break; case T_SWAP: KillTimer(h, T_SWAP); Fresh(); Settle(); break;
         case T_RETRY: KillTimer(h, T_RETRY); if (!Desk()) SetTimer(h, T_DESK, 500, nullptr); else Settle(); break;
         case T_DESK: if (Desk()) { KillTimer(h, T_DESK); Screens(); Look(); Settle(); } break; } return 0;
     case WM_COPYDATA: { auto c = (COPYDATASTRUCT*)l; if (c->dwData != 0x4244 || !c->cbData || c->cbData > 8 << 20 || c->cbData % 2) return FALSE; std::wstring s((wchar_t*)c->lpData, c->cbData / 2); while (!s.empty() && !s.back()) s.pop_back(); Order(s); return TRUE; }
@@ -565,7 +592,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR words, int) {
     COPYDATASTRUCT c{0x4244, (DWORD)(line.size() + 1) * 2, line.data()}; DWORD_PTR r = 0; SendMessageTimeout(h, WM_COPYDATA, 0, (LPARAM)&c, SMTO_ABORTIFHUNG, 5000, &r); return r ? 0 : 1;
   }
   if (line == L"exit") return 0;
-  g_inst = inst; BeGentle(false); SetErrorMode(SEM_FAILCRITICALERRORS); g_dir = Env(L"BACKDROP_DATA", L""); if (g_dir.empty()) g_dir = Env(L"LOCALAPPDATA", L".") + L"\\Backdrop"; CreateDirectory(g_dir.c_str(), nullptr); Load(); for (auto& c : AllCopies()) if (c.name.find(L".part") != std::wstring::npos) DeleteFile((Copies() + c.name).c_str());
+  g_inst = inst; BeGentle(false); SetErrorMode(SEM_FAILCRITICALERRORS); g_dir = Env(L"BACKDROP_DATA", L""); if (g_dir.empty()) g_dir = Env(L"LOCALAPPDATA", L".") + L"\\Backdrop"; CreateDirectory(g_dir.c_str(), nullptr); Load(); ReadOptions(ReadAll(g_dir + L"\\options.txt")); Unlink(Room()); for (auto& c : AllCopies()) if (c.name.find(L".part") != std::wstring::npos) DeleteFile((Copies() + c.name).c_str());
   g_job = CreateJobObject(nullptr, nullptr); JOBOBJECT_EXTENDED_LIMIT_INFORMATION j{}; j.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; SetInformationJobObject(g_job, JobObjectExtendedLimitInformation, &j, sizeof j);        // players can never outlive this process
 
   WNDCLASS wc{}; wc.lpfnWndProc = Proc; wc.hInstance = inst; wc.lpszClassName = kClass.c_str(); RegisterClass(&wc); wc.lpfnWndProc = DefWindowProc; wc.lpszClassName = L"BackdropStill"; RegisterClass(&wc);

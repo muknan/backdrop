@@ -22,9 +22,10 @@ enum PlayerEvent : WORD {
   PE_FAILED,      // this file can't be played; value: HRESULT
   PE_AT,          // answer to "where"; value: position in ms
 };
-enum PlayerExit : int { PX_OK = 0, PX_BAD_FILE = 3, PX_NO_WINDOW = 4, PX_DEVICE_LOST = 5, PX_USAGE = 2, PX_ENOUGH = 6 };        // PX_ENOUGH: this video needs no lighter copy
+enum PlayerExit : int { PX_OK = 0, PX_BAD_FILE = 3, PX_NO_WINDOW = 4, PX_DEVICE_LOST = 5, PX_USAGE = 2, PX_ENOUGH = 6, PX_ENGINE_OPEN = 7, PX_NO_ENGINE = 8 };        // PX_ENOUGH: this video needs no lighter copy, or nothing moves in what was to be recorded
 // What the copier tells whoever started it.
-constexpr UINT WM_BD_COPY = WM_APP + 11;   // number of the job, percent done
+constexpr UINT WM_BD_COPY = WM_APP + 11;   // number of the job, percent done (or kSeen)
+constexpr LPARAM kSeen = 1000;             // a recording's first picture is there, full size
 constexpr UINT WM_BD_STILL = WM_APP + 12;  // number of the picture, whether it worked
 // Between the controller and the window.
 constexpr UINT WM_BD_CHANGED = WM_APP + 13;  // controller to window: something is different, ask "tell"
@@ -44,12 +45,19 @@ inline bool IsPicture(const std::wstring& f) {
   for (auto* k : {L".jpg", L".jpeg", L".png", L".bmp", L".webp", L".jxr", L".tif", L".tiff"}) if (!_wcsicmp(f.c_str() + d, k)) return true;
   return false;
 }
+// Drawn live by Wallpaper Engine (a scene or a web page): it is recorded once, and the recording is what plays.
+inline bool IsLive(const std::wstring& f) { constexpr std::wstring_view n = L"\\project.json"; return f.size() > n.size() && !_wcsicmp(f.c_str() + f.size() - n.size(), n.data()); }
 // A short name for a file, the same in every part of the app: lighter copies and library pictures are kept under it.
 inline std::wstring Hash(std::wstring_view s) { unsigned long long h = 14695981039346656037ull; for (wchar_t c : s) { h ^= (unsigned long long)towlower(c); h *= 1099511628211ull; } wchar_t b[20]; swprintf_s(b, L"%016llx", h); return b; }
 // Changes when the file itself does. Empty: there is no such file.
 inline std::wstring Stamp(const std::wstring& f) {
   WIN32_FILE_ATTRIBUTE_DATA d; if (!GetFileAttributesEx(f.c_str(), GetFileExInfoStandard, &d) || (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return L"";
   wchar_t b[64]; swprintf_s(b, L"%lx.%lx.%lx.%lx", d.nFileSizeHigh, d.nFileSizeLow, d.ftLastWriteTime.dwHighDateTime, d.ftLastWriteTime.dwLowDateTime); return Hash(b).substr(0, 8);
+}
+// Takes the links out of the folder Wallpaper Engine is run from. Only the links: what they lead to is never touched.
+inline void Unlink(const std::wstring& room) {
+  WIN32_FIND_DATA d; HANDLE h = FindFirstFile((room + L"\\*").c_str(), &d); if (h == INVALID_HANDLE_VALUE) return;
+  do if ((d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (d.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) RemoveDirectory((room + L"\\" + d.cFileName).c_str()); while (FindNextFile(h, &d)); FindClose(h);
 }
 // A text as JSON writes it.
 inline std::string Quoted(std::string_view s) {

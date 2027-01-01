@@ -2,6 +2,7 @@
 //
 //   copier.exe copy <video> <copy.mp4> <screen w> <screen h> <most frames a second> <window to report to> <number>
 //   copier.exe stills <window to report to>      reads "number<TAB>video or picture<TAB>picture.jpg" lines
+//   copier.exe record ...                        films a scene or web wallpaper: see record.h
 //
 // A copy covers the screen exactly, keeps the whole picture (so it can still be moved left and right) and its sound, and
 // is written by the graphics chip. A video that is already light enough is left alone (exit code PX_ENOUGH).
@@ -13,6 +14,24 @@
 #include <mferror.h>
 #include <codecapi.h>
 #include <wincodec.h>
+#include <windows.graphics.capture.h>
+#include <windows.graphics.capture.interop.h>
+#include <windows.graphics.directx.direct3d11.interop.h>
+#include <mmdeviceapi.h>
+#include <audiopolicy.h>
+#include <wrl/wrappers/corewrappers.h>
+#include <wrl/implements.h>
+#include <wrl/event.h>
+#include <shellapi.h>
+#include <tlhelp32.h>
+#include <winioctl.h>
+#include <emmintrin.h>
+#include "record_vs.h"
+#include "record_y.h"
+#include "record_uv.h"
+#include "record_mixy.h"
+#include "record_mixuv.h"
+#include "record_small.h"
 #include <stdio.h>
 #include <atomic>
 #include <thread>
@@ -100,17 +119,17 @@ int Copy(const wchar_t* in, const wchar_t* out, UINT screenW, UINT screenH, UINT
 /* ---------- small pictures for the library ---------- */
 ComPtr<IWICImagingFactory> g_wic;
 constexpr UINT kTall = 480;
-void SaveJpeg(IWICBitmapSource* from, const wchar_t* out) {
-  UINT w = 0, h = 0; NEED(from->GetSize(&w, &h)); if (!w || !h) throw Failed{E_FAIL, "empty"}; UINT nh = std::min(kTall, h), nw = std::max(1u, (UINT)std::lround(w * (double)nh / h));
-  ComPtr<IWICBitmapScaler> sc; NEED(g_wic->CreateBitmapScaler(&sc)); NEED(sc->Initialize(from, nw, nh, WICBitmapInterpolationModeFant)); ComPtr<IWICFormatConverter> fc; NEED(g_wic->CreateFormatConverter(&fc)); NEED(fc->Initialize(sc.Get(), GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom));
+void SaveJpeg(IWICBitmapSource* from, const wchar_t* out, UINT tall = kTall, float quality = .88f) {
+  UINT w = 0, h = 0; NEED(from->GetSize(&w, &h)); if (!w || !h) throw Failed{E_FAIL, "empty"}; UINT nh = std::min(tall, h), nw = std::max(1u, (UINT)std::lround(w * (double)nh / h));
+  ComPtr<IWICBitmapSource> sized = from; if (nh != h) { ComPtr<IWICBitmapScaler> sc; NEED(g_wic->CreateBitmapScaler(&sc)); NEED(sc->Initialize(from, nw, nh, WICBitmapInterpolationModeFant)); sized = sc; } ComPtr<IWICFormatConverter> fc; NEED(g_wic->CreateFormatConverter(&fc)); NEED(fc->Initialize(sized.Get(), GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom));
   std::wstring part = std::wstring(out) + L".part"; ComPtr<IWICStream> st; NEED(g_wic->CreateStream(&st)); NEED(st->InitializeFromFilename(part.c_str(), GENERIC_WRITE));
   ComPtr<IWICBitmapEncoder> en; NEED(g_wic->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &en)); NEED(en->Initialize(st.Get(), WICBitmapEncoderNoCache)); ComPtr<IWICBitmapFrameEncode> f; ComPtr<IPropertyBag2> bag; NEED(en->CreateNewFrame(&f, &bag));
-  PROPBAG2 q{}; q.pstrName = (LPOLESTR)L"ImageQuality"; VARIANT v; VariantInit(&v); v.vt = VT_R4; v.fltVal = .88f; bag->Write(1, &q, &v); NEED(f->Initialize(bag.Get())); NEED(f->SetSize(nw, nh)); WICPixelFormatGUID pf = GUID_WICPixelFormat24bppBGR; NEED(f->SetPixelFormat(&pf)); NEED(f->WriteSource(fc.Get(), nullptr)); NEED(f->Commit()); NEED(en->Commit());
+  PROPBAG2 q{}; q.pstrName = (LPOLESTR)L"ImageQuality"; VARIANT v; VariantInit(&v); v.vt = VT_R4; v.fltVal = quality; bag->Write(1, &q, &v); NEED(f->Initialize(bag.Get())); NEED(f->SetSize(nw, nh)); WICPixelFormatGUID pf = GUID_WICPixelFormat24bppBGR; NEED(f->SetPixelFormat(&pf)); NEED(f->WriteSource(fc.Get(), nullptr)); NEED(f->Commit()); NEED(en->Commit());
   f.Reset(); en.Reset(); st.Reset(); if (!MoveFileEx(part.c_str(), out, MOVEFILE_REPLACE_EXISTING)) throw Failed{HRESULT_FROM_WIN32(GetLastError()), "rename"};
 }
 
 void OnePicture(const std::wstring& in, const std::wstring& out, IMFDXGIDeviceManager* chip) {      // chip: it decodes and shrinks, so no full-size picture ever sits in memory. Without: the processor does it
-  if (IsPicture(in)) { ComPtr<IWICBitmapDecoder> d; NEED(g_wic->CreateDecoderFromFilename(in.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &d)); ComPtr<IWICBitmapFrameDecode> f; NEED(d->GetFrame(0, &f)); return SaveJpeg(f.Get(), out.c_str()); }
+  if (IsPicture(in) || in.ends_with(L".gif")) { ComPtr<IWICBitmapDecoder> d; NEED(g_wic->CreateDecoderFromFilename(in.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &d)); ComPtr<IWICBitmapFrameDecode> f; NEED(d->GetFrame(0, &f)); return SaveJpeg(f.Get(), out.c_str()); }
   ComPtr<IMFAttributes> a; MFCreateAttributes(&a, 3); if (chip) { a->SetUnknown(MF_SOURCE_READER_D3D_MANAGER, chip); a->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE); a->SetUINT32(MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, TRUE); } else a->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
   ComPtr<IMFSourceReader> rd; NEED(MFCreateSourceReaderFromURL(in.c_str(), a.Get(), &rd)); NEED(rd->SetStreamSelection((DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE)); NEED(rd->SetStreamSelection(kVideo, TRUE));
   ComPtr<IMFMediaType> was; NEED(rd->GetNativeMediaType(kVideo, 0, &was)); UINT32 turn = MFGetAttributeUINT32(was.Get(), MF_MT_VIDEO_ROTATION, 0) % 360, fw = 0, fh = 0, pn = 1, pd = 1; NEED(MFGetAttributeSize(was.Get(), MF_MT_FRAME_SIZE, &fw, &fh));
@@ -145,13 +164,15 @@ int Stills(HWND report) {                                                       
   return bad ? PX_BAD_FILE : PX_OK;
 }
 
+#include "record.h"
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
-  std::wstring word = __argc > 1 ? __wargv[1] : L""; int code = PX_USAGE; if (word != L"stills") BeGentle(); SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX); HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED); (void)com; if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) return PX_DEVICE_LOST;
+  std::wstring word = __argc > 1 ? __wargv[1] : L""; int code = PX_USAGE; if (word == L"copy") BeGentle(); else if (word == L"record") SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS); SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX); HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED); (void)com; if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) return PX_DEVICE_LOST;
   try {
     if (word == L"copy" && __argc >= 9) code = Copy(__wargv[2], __wargv[3], _wtoi(__wargv[4]), _wtoi(__wargv[5]), std::max(1, _wtoi(__wargv[6])), (HWND)_wcstoui64(__wargv[7], nullptr, 10), (WPARAM)_wtoi(__wargv[8]));
+    else if (word == L"record" && __argc >= 11) { NEED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&g_wic))); code = Record(__wargv[2], __wargv[3], _wtoi(__wargv[4]), _wtoi(__wargv[5]), _wtoi(__wargv[6]), {(HWND)_wcstoui64(__wargv[7], nullptr, 10), (WPARAM)_wtoi(__wargv[8])}, __wargv[9], __wargv[10], __argc > 11 ? TextIn(__wargv[11]) : L"", __argc > 12 ? __wargv[12] : L""); }
     else if (word == L"stills") code = Stills(__argc > 2 ? (HWND)_wcstoui64(__wargv[2], nullptr, 10) : nullptr);
-  } catch (const Failed& f) { printf("failed %08lX %s\n", f.hr, f.at); code = PX_BAD_FILE; if (word == L"copy") DeleteFile((std::wstring(__wargv[3]) + L".part.mp4").c_str()); }
+  } catch (const Failed& f) { printf("failed %08lX %s\n", f.hr, f.at); code = PX_BAD_FILE; if (word == L"copy" || word == L"record") for (auto* x : {L".part.mp4", L".take.part.mp4"}) DeleteFile((std::wstring(__wargv[3]) + x).c_str()); }
   fflush(stdout); TerminateProcess(GetCurrentProcess(), (UINT)code); return code;
 }
