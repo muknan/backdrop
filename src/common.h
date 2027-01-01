@@ -21,6 +21,7 @@ enum PlayerEvent : WORD {
   PE_STILL,       // the still picture is written; value: position in ms
   PE_FAILED,      // this file can't be played; value: HRESULT
   PE_AT,          // answer to "where"; value: position in ms
+  PE_SHOT,        // its picture is written, and it plays on
 };
 enum PlayerExit : int { PX_OK = 0, PX_BAD_FILE = 3, PX_NO_WINDOW = 4, PX_DEVICE_LOST = 5, PX_USAGE = 2, PX_ENOUGH = 6, PX_ENGINE_OPEN = 7, PX_NO_ENGINE = 8 };        // PX_ENOUGH: this video needs no lighter copy, or nothing moves in what was to be recorded
 // What the copier tells whoever started it.
@@ -59,6 +60,7 @@ inline void Unlink(const std::wstring& room) {
   WIN32_FIND_DATA d; HANDLE h = FindFirstFile((room + L"\\*").c_str(), &d); if (h == INVALID_HANDLE_VALUE) return;
   do if ((d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (d.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) RemoveDirectory((room + L"\\" + d.cFileName).c_str()); while (FindNextFile(h, &d)); FindClose(h);
 }
+inline std::wstring Env(const wchar_t* n, const wchar_t* d) { wchar_t b[2048]; DWORD k = GetEnvironmentVariable(n, b, 2048); return k && k < 2048 ? b : d; }
 // A text as JSON writes it.
 inline std::string Quoted(std::string_view s) {
   std::string o = "\""; for (char c : s) { if (c == '"' || c == '\\') { o += '\\'; o += c; } else if ((unsigned char)c < 32) { char b[8]; sprintf_s(b, "\\u%04x", (unsigned char)c); o += b; } else o += c; } return o + "\"";
@@ -66,8 +68,9 @@ inline std::string Quoted(std::string_view s) {
 inline std::string Quoted(std::wstring_view s) { return Quoted(Narrow(s)); }
 
 // Starts one of our own programs as part of a group (a job) from its very first moment, so nothing can be left behind if this one ends. It gets
-// the one handle `in` to read from and no other.
+// the one handle `in` to read from and no other. Without a job it goes on by itself.
 inline HANDLE Spawn(const std::wstring& exe, std::wstring args, HANDLE job, HANDLE in = nullptr, DWORD flags = 0) {
+  if (!job) { STARTUPINFO s{sizeof s}; s.dwFlags = STARTF_FORCEOFFFEEDBACK; PROCESS_INFORMATION p{}; if (!CreateProcess(exe.c_str(), args.data(), nullptr, nullptr, FALSE, flags, nullptr, nullptr, &s, &p)) return nullptr; CloseHandle(p.hThread); return p.hProcess; }
   SIZE_T n = 0; DWORD count = in ? 2 : 1; InitializeProcThreadAttributeList(nullptr, count, 0, &n); std::vector<BYTE> mem(n); auto list = (LPPROC_THREAD_ATTRIBUTE_LIST)mem.data(); if (!InitializeProcThreadAttributeList(list, count, 0, &n)) return nullptr;
   UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof job, nullptr, nullptr); if (in) UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &in, sizeof in, nullptr, nullptr);
   STARTUPINFOEX si{}; si.StartupInfo.cb = sizeof si; si.StartupInfo.dwFlags = STARTF_FORCEOFFFEEDBACK | (in ? STARTF_USESTDHANDLES : 0); si.StartupInfo.hStdInput = in; si.lpAttributeList = list; PROCESS_INFORMATION pi{};

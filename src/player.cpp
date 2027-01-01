@@ -220,7 +220,8 @@ private:
       else if (k == "where") Tell(PE_AT, (LPARAM)(cur_.media * 1000));
       else if (k == "pause") wantPause_ = true;
       else if (k == "play") wantPause_ = false;
-      else if (k == "still") Still((HANDLE)_strtoui64(v.c_str(), nullptr, 10));
+      else if (k == "still") Still((HANDLE)_strtoui64(v.c_str(), nullptr, 10), PE_STILL);
+      else if (k == "shot") Still((HANDLE)_strtoui64(v.c_str(), nullptr, 10), PE_SHOT);
       else if (k == "stats") Stats();
       else if (k == "clear") { drawn_ = dropped_ = loops_ = gaps_ = 0; maxGap_ = sumGap_ = 0; last_ = 0; }
     }
@@ -386,7 +387,7 @@ private:
   void Settle() { ComPtr<IDCompositionVisual3> v; vis_.As(&v); if (v) v->SetOpacity(1.f); vis_->SetOffsetX(0.f); dc_->Commit(); }
 
   /* ---- the still picture that stays on the desktop after this process has gone ---- */
-  void Still(HANDLE section) {
+  void Still(HANDLE section, PlayerEvent said) {
     if (cur_.sample || photo_) {
       D3D11_TEXTURE2D_DESC d{}; d.Width = g_w; d.Height = g_h; d.MipLevels = d.ArraySize = 1; d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1; d.BindFlags = D3D11_BIND_RENDER_TARGET; ComPtr<ID3D11Texture2D> pic, cpu; NeedGpu(dev_->CreateTexture2D(&d, nullptr, &pic));
       Paint(pic.Get()); d.BindFlags = 0; d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; NeedGpu(dev_->CreateTexture2D(&d, nullptr, &cpu)); ctx_->CopyResource(cpu.Get(), pic.Get());
@@ -394,7 +395,7 @@ private:
       if (BYTE* p = (BYTE*)MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, (SIZE_T)g_w * g_h * 4)) { for (int y = 0; y < g_h; y++) memcpy(p + (size_t)y * g_w * 4, (BYTE*)m.pData + (size_t)y * m.RowPitch, (size_t)g_w * 4); UnmapViewOfFile(p); }
       ctx_->Unmap(cpu.Get(), 0);
     }
-    CloseHandle(section); Tell(PE_STILL, (LPARAM)(cur_.media * 1000));
+    CloseHandle(section); Tell(said, (LPARAM)(cur_.media * 1000));
   }
   void Stats() {
     PROCESS_MEMORY_COUNTERS_EX m{}; m.cb = sizeof m; GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&m, sizeof m);

@@ -15,7 +15,7 @@ function flush() { clearTimeout(heldAt); heldAt = 0; const r = Object.entries(he
 const dirty = new Set(), sendWp = id => { dirty.add(id); if (!heldAt) heldAt = setTimeout(flush, 50); };
 
 function pull() {
-  const g = C.set; Object.assign(S, { theme: g.theme, fps: +g.fps, change: g.change, away: g.away, battery: g.battery, sound: g.sound === '1', vol: +g.volume, quiet: g.quiet === '1', limit: +g.limit, mature: g.mature === '1', start: C.start, rules: C.rules, keys: Object.fromEntries(Object.keys(NAMES).map(k => [k, g[`key.${k}`] || null])) });
+  const g = C.set; Object.assign(S, { theme: g.theme, fps: +g.fps, change: g.change, away: g.away, battery: g.battery, sound: g.sound === '1', vol: +g.volume, quiet: g.quiet === '1', limit: +g.limit, mature: g.mature === '1', icons: g.icons, accent: g.accent === '1', lock: g.lock === '1', start: C.start, rules: C.rules, keys: Object.fromEntries(Object.keys(NAMES).map(k => [k, g[`key.${k}`] || null])) });
 }
 
 /* settings of one wallpaper: "fit=all;zoom=120" there, an object here */

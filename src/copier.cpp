@@ -3,6 +3,7 @@
 //   copier.exe copy <video> <copy.mp4> <screen w> <screen h> <most frames a second> <window to report to> <number>
 //   copier.exe stills <window to report to>      reads "number<TAB>video or picture<TAB>picture.jpg" lines
 //   copier.exe record ...                        films a scene or web wallpaper: see record.h
+//   copier.exe paint ... / unpaint ...           Windows' colour and lock screen: see paint.h
 //
 // A copy covers the screen exactly, keeps the whole picture (so it can still be moved left and right) and its sound, and
 // is written by the graphics chip. A video that is already light enough is left alone (exit code PX_ENOUGH).
@@ -26,6 +27,10 @@
 #include <tlhelp32.h>
 #include <winioctl.h>
 #include <emmintrin.h>
+#include <windows.system.userprofile.h>
+#include <shcore.h>
+#include <shlwapi.h>
+#include <array>
 #include "record_vs.h"
 #include "record_y.h"
 #include "record_uv.h"
@@ -165,6 +170,7 @@ int Stills(HWND report) {                                                       
 }
 
 #include "record.h"
+#include "paint.h"
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
@@ -172,6 +178,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   try {
     if (word == L"copy" && __argc >= 9) code = Copy(__wargv[2], __wargv[3], _wtoi(__wargv[4]), _wtoi(__wargv[5]), std::max(1, _wtoi(__wargv[6])), (HWND)_wcstoui64(__wargv[7], nullptr, 10), (WPARAM)_wtoi(__wargv[8]));
     else if (word == L"record" && __argc >= 11) { NEED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&g_wic))); code = Record(__wargv[2], __wargv[3], _wtoi(__wargv[4]), _wtoi(__wargv[5]), _wtoi(__wargv[6]), {(HWND)_wcstoui64(__wargv[7], nullptr, 10), (WPARAM)_wtoi(__wargv[8])}, __wargv[9], __wargv[10], __argc > 11 ? TextIn(__wargv[11]) : L"", __argc > 12 ? __wargv[12] : L""); }
+    else if (word == L"paint" && __argc >= 6) code = PaintWindows(_wtoi(__wargv[2]), _wtoi(__wargv[3]), __wargv[4], __wargv[5]);
+    else if (word == L"unpaint" && __argc >= 4) code = UnpaintWindows(__wargv[2], __wargv[3]);
     else if (word == L"stills") code = Stills(__argc > 2 ? (HWND)_wcstoui64(__wargv[2], nullptr, 10) : nullptr);
   } catch (const Failed& f) { printf("failed %08lX %s\n", f.hr, f.at); code = PX_BAD_FILE; if (word == L"copy" || word == L"record") for (auto* x : {L".part.mp4", L".take.part.mp4"}) DeleteFile((std::wstring(__wargv[3]) + x).c_str()); }
   fflush(stdout); TerminateProcess(GetCurrentProcess(), (UINT)code); return code;

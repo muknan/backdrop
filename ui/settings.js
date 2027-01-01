@@ -1,26 +1,29 @@
 'use strict';
 /* The app's own settings, in groups, with app rules, shortcuts and the list of hidden things. */
-const SECS = [['general', 'General', 'E713'], ['playback', 'Playback', 'E768'], ['keys', 'Shortcuts', 'E765'], ['storage', 'Storage', 'EDA2'], ['steam', 'Wallpapers', 'E8B9'], ['about', 'About', 'E946']];
+const SECS = [['general', 'General', 'E713'], ['playback', 'Playback', 'E768'], ['desktop', 'Desktop', 'E7F4'], ['keys', 'Shortcuts', 'E765'], ['storage', 'Storage', 'EDA2'], ['steam', 'Wallpapers', 'E8B9'], ['about', 'About', 'E946']];
 const CH = {
   battery: { play: 'Keep playing', saver: 'Pause in battery saver', always: 'Always pause' }, change: { fade: 'Fade', slow: 'Slow fade', slide: 'Slide', none: 'No effect' },
-  limit: { 5: '5 GB', 10: '10 GB', 20: '20 GB', 50: '50 GB' },
+  icons: { show: 'Always show', idle: 'Fade away when idle', hide: 'Hide' }, limit: { 5: '5 GB', 10: '10 GB', 20: '20 GB', 50: '50 GB' },
 };
-const NAMES = { next: 'Next wallpaper', prev: 'Previous wallpaper', pause: 'Pause or play', open: 'Open Backdrop', mute: 'Sound on or off', onoff: 'Turn off or on' };
+const NAMES = { next: 'Next wallpaper', prev: 'Previous wallpaper', pause: 'Pause or play', open: 'Open Backdrop', mute: 'Sound on or off', icons: 'Show or hide desktop icons', onoff: 'Turn off or on' };
 const copiesText = () => { const n = C.films.length; return n ? `${plural(n, 'copy', 'copies')}, ${mbText(C.bytes)}` : 'None yet'; };
 
-const ruleText = r => `When it's ${r.when === 'open' ? 'open' : 'in front'}: ${r.then === 'stop' ? 'stop the wallpaper' : 'mute it'}`;
+const ruleText = r => `When it's ${r.when === 'open' ? 'open' : 'in front'}: ${r.then === 'stop' ? 'stop the wallpaper' : r.then === 'mute' ? 'mute it' : `play “${plOf(r.then)?.name ?? 'a deleted playlist'}”`}`;
 function settings() {
   const row = (t, s, c = '') => `<div class="sr"><div>${t}${s ? `<small>${s}</small>` : ''}</div>${c}</div>`;
   const pick = (k, t) => `<button class="btn" data-act="choose" data-k="${k}" aria-haspopup="menu" aria-label="${t}: ${CH[k][S[k]]}. Change">${CH[k][S[k]]}${ic(I.down)}</button>`;
   const seg = (k, t, o) => `<span class="seg" role="group" aria-label="${t}">${Object.entries(o).map(([v, n]) => `<button data-act="seg" data-k="${k}" data-v="${v}" aria-pressed="${String(S[k]) === v}">${n}</button>`).join('')}</span>`;
   const kb = k => `<div class="sr"><div>${NAMES[k]}${C.taken.includes(k) && S.keys[k] ? '<small class="warnt">Another app already uses these keys. Choose others.</small>' : ''}</div><button class="btn keyb" data-act="key" data-k="${k}" aria-label="${NAMES[k]}: ${esc(S.keys[k] ?? 'none')}. Change">${esc(S.keys[k] ?? 'None')}</button></div>`;
-  const box = (...r) => `<div class="sheetl">${r.join('')}</div>`, run = running(), hid = hiddenOnes().length + S.hid.size + S.hidBy.size, n = Object.keys(C.light).length;
+  const no = k => C.refused?.includes(k) ? '<span class="warnt"> Windows didn\'t allow it on this PC.</span>' : '', box = (...r) => `<div class="sheetl">${r.join('')}</div>`, run = running(), hid = hiddenOnes().length + S.hid.size + S.hidBy.size, n = Object.keys(C.light).length;
   const P = {
     general: () => box(row('Start with Windows', 'Your wallpaper comes back when you sign in.', sw('start', S.start, 'Start with Windows')), row('Appearance', '', seg('theme', 'Appearance', { windows: 'Follow Windows', light: 'Light', dark: 'Dark' })), row('Closing this window', 'Your wallpaper keeps playing. Backdrop stays beside the clock.')),
     playback: () => box(row('Smoothness', '60 looks smoother in fast scenes and uses more power.', seg('fps', 'Smoothness', { 30: '30 frames', 60: '60 frames' })), row('When the wallpaper changes', '', pick('change', 'When the wallpaper changes')))
       + '<h3>When it stops</h3>' + box(row('While you use another app', 'Even when you can still see some of the desktop.', seg('away', 'While you use another app', { play: 'Keep playing', pause: 'Pause' })), row('On battery', '', pick('battery', 'On battery')), row("When you can't see your desktop", 'Always stops by itself: behind full windows and games, when locked, and when the screen is off. Each screen on its own.'))
       + '<h3>Sound</h3>' + box(row('Wallpaper sound', 'Only for wallpapers that have some.', sw('sound', S.sound, 'Wallpaper sound')), row('Volume', '', `<span class="vol" ${S.sound ? '' : 'data-off'}><input type="range" id="svol" min="0" max="100" value="${S.vol}" style="--v:${S.vol}%" aria-label="Volume" ${S.sound ? '' : 'disabled'}><output>${S.vol}%</output></span>`), row('Quiet when another app plays sound', 'Music, videos and calls come first.', sw('quiet', S.quiet, 'Quiet when another app plays sound')))
       + `<h3>App rules</h3>${box(...S.rules.map((r, i) => row(esc(r.app), esc(ruleText(r)), `<span class="row"><button class="btn" data-act="rule" data-i="${i}" aria-label="Change the rule for ${esc(r.app)}">Change</button><button class="btn" data-act="unrule" data-i="${i}" aria-label="Remove the rule for ${esc(r.app)}">Remove</button></span>`)), row(S.rules.length ? 'Another app' : 'Do something different for one app', S.rules.length ? '' : 'For example, stop completely while your video editor is open.', `<button class="btn" data-act="rule">${ic(I.add)}Add a rule</button>`))}`,
+    desktop: () => box(row('Desktop icons', 'If they fade, moving the mouse over the desktop brings them back.', pick('icons', 'Desktop icons')),
+      row('Windows colour from the wallpaper', 'Buttons and highlights in Windows, and this window, take their colour from it. Switch it off and your own colour comes back.' + no('c'), sw('accent', S.accent, 'Windows colour from the wallpaper')),
+      row('Same picture on the lock screen', "A still from the wallpaper, because Windows doesn't let moving ones run there. Switch it off and your own picture comes back." + no('l'), sw('lock', S.lock, 'Same picture on the lock screen'))),
     keys: () => '<p class="mut lead">They work in any app. Press one to change it, then Backspace to have none.</p>' + box(...Object.keys(NAMES).map(kb)),
     storage: () => box(row('Light copies and recordings', `${copiesText()}. Your original wallpapers are never changed.`, `<button class="btn" data-act="clearlight" ${n ? '' : 'hidden'}>Clear…</button>`), row('Space limit', 'When full, the ones you use least are removed first.', pick('limit', 'Space limit'))),
     steam: () => box(row('Steam Workshop', S.key ? 'Connected with your key.' : 'Not connected.', S.key ? '<button class="btn" data-act="keyoff">Disconnect…</button>' : '<button class="btn pri" data-view="discover">Connect</button>'), row('Show mature wallpapers', 'In Discover and in your library.', sw('mature', S.mature, 'Show mature wallpapers')), row('Hidden wallpapers and artists', hid ? `${hid} hidden.` : 'Nothing is hidden.', hid ? '<button class="btn" data-act="hidden">See them</button>' : '')),
@@ -32,7 +35,7 @@ function settings() {
   const v = $('#svol'); if (v) v.oninput = () => { putSoon('volume', v.value); v.style.setProperty('--v', S.vol + '%'); v.nextElementSibling.textContent = S.vol + '%'; }; measure(); settings.k = settingsKey();
 }
 /* drawn again only when something on the page is different */
-const settingsKey = () => JSON.stringify([S.sec, C.set, C.rules, C.taken, C.start, copiesText(), running(), hiddenOnes().length, S.key, S.hid.size, S.hidBy.size]);
+const settingsKey = () => JSON.stringify([S.sec, C.set, C.refused, C.rules, S.playlists.map(p => p.name), C.taken, C.start, copiesText(), running(), hiddenOnes().length, S.key, S.hid.size, S.hidBy.size]);
 const settingsSync = () => { if (S.view === 'settings' && settings.k !== settingsKey() && !rec && document.activeElement?.id !== 'svol') keepY(settings); };
 const running = () => S.on && S.playing && !C.why;
 
@@ -52,13 +55,13 @@ function theme() {
 
 /* ---------- app rules ---------- */
 let appsIn = null, appIn = null;
-const sendRules = r => { C.rules = r; pull(); ask('rules' + r.map(x => `\n${line(x.exe)}\t${line(x.app)}\t${x.when}\t${x.then}`).join('')); };
+const sendRules = r => { C.rules = r; pull(); ask('rules' + r.map(x => `\n${line(x.exe)}\t${line(x.app)}\t${x.when}\t${x.then === 'stop' || x.then === 'mute' ? x.then : `list:${x.then}`}`).join('')); };
 function ruleBox(i) {
   const old = i === undefined ? null : S.rules[i], r = old ?? { exe: '', app: '', when: 'open', then: 'stop' }, apps = new Map(); [...S.rules, r].forEach(x => { if (x.exe) apps.set(x.exe.toLowerCase(), x); });
   openModal(`<form id="rl"><div class="in"><h2>${old ? 'Change this rule' : 'Add an app rule'}</h2>
     <label class="fl"><span>App</span><select class="field" id="ra"></select></label><p class="errt" id="rae"></p>
     <div class="fl"><span>When</span><span class="seg wide" role="group" aria-label="When">${[['open', "It's open"], ['front', "It's in front"]].map(([k, t]) => `<button type="button" data-act="press" data-v="${k}" aria-pressed="${r.when === k}">${t}</button>`).join('')}</span></div>
-    <label class="fl"><span>Then</span><select class="field" id="rt"><option value="stop">Stop the wallpaper</option><option value="mute" ${r.then === 'mute' ? 'selected' : ''}>Mute the wallpaper</option></select></label></div>
+    <label class="fl"><span>Then</span><select class="field" id="rt"><option value="stop">Stop the wallpaper</option><option value="mute" ${r.then === 'mute' ? 'selected' : ''}>Mute the wallpaper</option>${S.playlists.map(p => `<option value="${esc(p.id)}" ${r.then === p.id ? 'selected' : ''}>Play “${esc(p.name)}”</option>`).join('')}</select></label></div>
     <div class="ft"><button type="button" class="btn" data-act="mx">Cancel</button><button class="btn pri">${old ? 'Save' : 'Add rule'}</button></div></form>`, '', old ? 'Change this rule' : 'Add an app rule');
   const a = $('#ra'), bad = t => { $('#rae').textContent = t; a.classList.toggle('err', !!t); }; let chosen = r.exe.toLowerCase();
   const fill = () => { a.innerHTML = `<option value="">Choose an app</option>${[...apps].sort((x, y) => x[1].app.localeCompare(y[1].app)).map(([k, x]) => `<option value="${esc(k)}" ${k === chosen ? 'selected' : ''}>${esc(x.app)}</option>`).join('')}<option value="*">Another app on this PC…</option>`; };
@@ -81,7 +84,7 @@ function hiddenBox() {
 
 const SETTINGS = {
   sec: b => { S.sec = b.dataset.v; settings(); $('#page').scrollTop = 0; $(`.cats [data-v=${S.sec}]`).focus({ preventScroll: true }); },
-  choose: b => { const k = b.dataset.k; menu(b, () => Object.entries(CH[k]).map(([v, t]) => mi(t, () => { put(k, v); keepY(settings); $(`[data-act=choose][data-k=${k}]`)?.focus({ preventScroll: true }); }, { on: String(S[k]) === v })).join(''), b.getAttribute('aria-label')); },
+  choose: b => { const k = b.dataset.k; menu(b, () => Object.entries(CH[k]).filter(([v]) => v !== 'idle' || C.fades).map(([v, t]) => mi(t, () => { put(k, v); keepY(settings); $(`[data-act=choose][data-k=${k}]`)?.focus({ preventScroll: true }); }, { on: String(S[k]) === v })).join(''), b.getAttribute('aria-label')); },
   seg: b => { put(b.dataset.k, b.dataset.v); press(b); if (b.dataset.k === 'theme') theme(); }, press: b => press(b),
   rule: b => ruleBox(b.dataset.i === undefined ? undefined : +b.dataset.i), unrule: b => { const was = S.rules, r = was[+b.dataset.i]; sendRules(was.filter(x => x !== r)); keepY(settings); toast(`Removed the rule for ${r.app}.`, { label: 'Undo', fn: () => { sendRules(was); if (S.view === 'settings') keepY(settings); } }); },
   hidden: hiddenBox, unhide: b => { hideToast(); S[b.dataset.k].delete(b.dataset.i); store(); redraw(); const f = modalFrom; hiddenBox(); modalFrom = f; },
@@ -89,5 +92,5 @@ const SETTINGS = {
   report: () => say('report'),
   reset: () => dialog({ title: 'Reset all settings?', body: 'Everything in Settings goes back to how it started, including shortcuts and app rules. Your library, favourites, playlists, Steam key and the settings of each wallpaper stay.', ok: 'Reset', bad: 1, fn: () => {
     const was = { ...C.set }, rules = S.rules, start = S.start, to = (set, r, st) => { C.set = { ...set }; C.start = st; pull(); ask('sets\n' + Object.entries(set).map(([k, v]) => `${k}\t${line(v)}`).join('\n') + `\nstart\t${st ? 1 : 0}`); sendRules(r); theme(); paintNow(); if (S.view === 'settings') keepY(settings); };
-    to(C.def, [], false); toast('Settings are back to how they started.', { label: 'Undo', fn: () => to(was, rules, start) }, 8000); } }),
+    to({ ...C.def, icons: was.icons === 'hide' ? 'hide' : 'show' }, [], false); toast('Settings are back to how they started.', { label: 'Undo', fn: () => to(was, rules, start) }, 8000); } }),
 };

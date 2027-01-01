@@ -31,7 +31,7 @@ constexpr UINT WM_BD_TASK = WM_APP + 20;                                        
 HINSTANCE g_inst; HWND g_me, g_grip, g_maxb; HANDLE g_job; std::wstring g_exe, g_data, g_ctl, g_steam; ComPtr<ICoreWebView2Controller> g_view; ComPtr<ICoreWebView2> g_web; ComPtr<ICoreWebView2_3> g_web3;
 bool g_ready = false, g_test = false; unsigned g_seen = 0; RECT g_maxRect{}; bool g_maxHot = false; int g_failed = 0; std::thread g_reader; std::string g_library; ULONGLONG g_stampLib = 0, g_began = 0;
 
-std::wstring Env(const wchar_t* n, const wchar_t* d) { wchar_t b[2048]; DWORD k = GetEnvironmentVariable(n, b, 2048); return k && k < 2048 ? b : d; }
+
 std::string ReadAll(const std::wstring& f, size_t most = 16 << 20) {
   std::string s; HANDLE h = CreateFile(f.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr); if (h == INVALID_HANDLE_VALUE) return s;
   LARGE_INTEGER z{}; GetFileSizeEx(h, &z); s.resize((size_t)std::min<LONGLONG>(z.QuadPart, (LONGLONG)most)); DWORD n = 0; if (!ReadFile(h, s.data(), (DWORD)s.size(), &n, nullptr)) n = 0; s.resize(n); CloseHandle(h); if (s.starts_with("\xEF\xBB\xBF")) s.erase(0, 3); return s;
@@ -79,7 +79,7 @@ std::string Url(const std::wstring& file) {
   for (unsigned char b : Narrow(file.substr(3))) if (isalnum(b) || b == '-' || b == '_' || b == '.' || b == '~') o += (char)b; else if (b == '\\') o += '/'; else { char t[4]; sprintf_s(t, "%%%02X", b); o += t; } return o;
 }
 std::string Facts(const std::vector<std::wstring>& files) {                          // for each file: is it there, how big, its short name, where the page can see it, its library picture and when that was made
-  std::string o; for (auto& f : files) { if (f.find(L'\\') == std::wstring::npos) continue; WIN32_FILE_ATTRIBUTE_DATA d, e; bool y = GetFileAttributesEx(f.c_str(), GetFileExInfoStandard, &d) && !(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY); if (y && IsLive(f) && GetFileAttributesEx((f.substr(0, f.rfind(L'\\')) + L"\\scene.pkg").c_str(), GetFileExInfoStandard, &e)) { d.nFileSizeHigh = e.nFileSizeHigh; d.nFileSizeLow = e.nFileSizeLow; } std::wstring k = Hash(f), pic = k + L"-" + Stamp(f) + L".jpg"; bool has = Exists(g_data + L"\\Pictures\\" + pic);
+  std::string o; for (auto& f : files) { if (f.find(L'\\') == std::wstring::npos) continue; WIN32_FILE_ATTRIBUTE_DATA d, e{}; bool y = GetFileAttributesEx(f.c_str(), GetFileExInfoStandard, &d) && !(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY); if (y && IsLive(f) && GetFileAttributesEx((f.substr(0, f.rfind(L'\\')) + L"\\scene.pkg").c_str(), GetFileExInfoStandard, &e)) { d.nFileSizeHigh = e.nFileSizeHigh; d.nFileSizeLow = e.nFileSizeLow; } std::wstring k = Hash(f), pic = k + L"-" + Stamp(f) + L".jpg"; bool has = Exists(g_data + L"\\Pictures\\" + pic);
     if (!y) { WIN32_FIND_DATA x; HANDLE h = FindFirstFile((g_data + L"\\Pictures\\" + k + L"-*.jpg").c_str(), &x); if (h != INVALID_HANDLE_VALUE) { pic = x.cFileName; has = true; FindClose(h); } }
     o += (o.empty() ? "" : ",") + Quoted(f) + ":{\"ok\":" + (y ? "true" : "false") + ",\"bytes\":" + std::to_string(y ? ((ULONGLONG)d.nFileSizeHigh << 32) + d.nFileSizeLow : 0) + ",\"key\":" + Quoted(k) + ",\"url\":" + Quoted(Url(f)) + ",\"pic\":" + Quoted(pic) + ",\"has\":" + (has ? "true" : "false") + ",\"at\":" + std::to_string(has && GetFileAttributesEx((g_data + L"\\Pictures\\" + pic).c_str(), GetFileExInfoStandard, &e) ? e.ftLastWriteTime.dwLowDateTime : 0) + "}"; }
   return "{" + o + "}";
