@@ -16,7 +16,7 @@ using Microsoft::WRL::ComPtr;
 namespace {
 
 constexpr float kWide = 320, kPad = 12, kIn = kWide - 2 * kPad, kTall = kIn / 2;
-constexpr UINT_PTR T_SETTING = 1, T_AGAIN = 2;
+constexpr UINT_PTR T_SETTING = 1, T_AGAIN = 2, T_AWAY = 3;
 const bool g_test = !Env(L"BACKDROP_TEST_DESKTOP", L"").empty(); const std::wstring kCtl = Env(L"BACKDROP_NAME", L"BackdropController");
 HWND g_me; RECT g_at{}; UINT g_dpi = 96; bool g_closing = false, g_moving = false; ULONGLONG g_since = 0;
 ComPtr<ID2D1Factory> g_d2d; ComPtr<IDWriteFactory> g_write; ComPtr<IWICImagingFactory> g_wic; ComPtr<ID2D1DCRenderTarget> g_rt; ComPtr<ID2D1SolidColorBrush> g_ink; ComPtr<ID2D1Bitmap> g_pic;
@@ -114,7 +114,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_COPYDATA: { auto c = (COPYDATASTRUCT*)l; if (c->dwData != 0x4246) return FALSE; Heard(std::string((char*)c->lpData, c->cbData)); return TRUE; }
     case WM_PAINT: { PAINTSTRUCT p; HDC dc = BeginPaint(h, &p); DrawPanel(dc); EndPaint(h, &p); return 0; } case WM_PRINTCLIENT: DrawPanel((HDC)w); return 0; case WM_ERASEBKGND: return 1;
     case WM_DRAWITEM: DrawButton(*(DRAWITEMSTRUCT*)l); return TRUE;
-    case WM_TIMER: if (w == T_SETTING) { KillTimer(h, w); g_show.said = g_next; Layout(); } else { if (!g_test && GetForegroundWindow() != h) Close(); else Hear(); } return 0;        // "next in 12 min" counts on
+    case WM_TIMER: if (w == T_AWAY) { POINT c; GetCursorPos(&c); if (GetForegroundWindow() == h) KillTimer(h, w); else if ((GetAsyncKeyState(VK_LBUTTON) < 0 || GetAsyncKeyState(VK_RBUTTON) < 0) && !PtInRect(&g_at, c)) Close(); } else if (w == T_SETTING) { KillTimer(h, w); g_show.said = g_next; Layout(); } else { if (!g_test && GetForegroundWindow() != h) Close(); else Hear(); } return 0;        // "next in 12 min" counts on
     case WM_COMMAND: if (LOWORD(w) == IDCANCEL) Close(); else if (HIWORD(w) == BN_CLICKED && LOWORD(w) >= 100 && LOWORD(w) <= 100 + OFF && !g_closing) { int i = LOWORD(w) - 100; if (!Ask(g_b[i].order) || i == OPEN) Close(); } return 0;
     case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE) Close(); return 0;        // the focus is set once, below: moving it here would swallow the press that woke the panel
     case WM_SETTINGCHANGE: if (l && !wcscmp((PCWSTR)l, L"ImmersiveColorSet")) { Paint(); InvalidateRect(h, nullptr, FALSE); for (auto& b : g_b) InvalidateRect(b.h, nullptr, FALSE); } return 0;
@@ -143,7 +143,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR words, int) {
   int round = 2; BOOL no = TRUE; DwmSetWindowAttribute(g_me, DWMWA_WINDOW_CORNER_PREFERENCE, &round, sizeof round); DwmSetWindowAttribute(g_me, DWMWA_TRANSITIONS_FORCEDISABLED, &no, sizeof no);
   const wchar_t* names[]{L"Previous wallpaper", L"Pause", L"Next wallpaper", L"Open Backdrop", L"Turn off"}; for (int i = 0; i <= OFF; i++) { g_b[i].h = CreateWindowEx(0, L"BUTTON", names[i], WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW | (i == 0 ? WS_GROUP : 0), 0, 0, 0, 0, g_me, (HMENU)(INT_PTR)(100 + i), inst, nullptr); SetWindowLongPtr(g_b[i].h, GWLP_WNDPROC, (LONG_PTR)ButtonProc); }
   SendMessage(g_me, WM_CHANGEUISTATE, MAKEWPARAM(keys ? UIS_CLEAR : UIS_SET, UISF_HIDEFOCUS), 0); g_moving = true; g_since = GetTickCount64(); Hear(); if (g_heard.empty()) return 1;
-  g_since = GetTickCount64(); Slide(); ShowWindow(g_me, g_test ? SW_SHOWNOACTIVATE : SW_SHOW); if (!g_test) { SetForegroundWindow(g_me); SetFocus(g_b[g_show.has && IsWindowEnabled(g_b[PLAY].h) ? PLAY : OPEN].h); } UpdateWindow(g_me); g_since = GetTickCount64(); SetTimer(g_me, T_AGAIN, 15000, nullptr);
+  g_since = GetTickCount64(); Slide(); ShowWindow(g_me, g_test ? SW_SHOWNOACTIVATE : SW_SHOW); if (!g_test) { SetForegroundWindow(g_me); SetFocus(g_b[g_show.has && IsWindowEnabled(g_b[PLAY].h) ? PLAY : OPEN].h); } UpdateWindow(g_me); g_since = GetTickCount64(); SetTimer(g_me, T_AGAIN, 15000, nullptr); if (!g_test && GetForegroundWindow() != g_me) SetTimer(g_me, T_AWAY, 60, nullptr);        // without the focus nobody tells it about a click elsewhere
   for (MSG m;;) {
     while (PeekMessage(&m, nullptr, 0, 0, PM_REMOVE)) { if (m.message == WM_QUIT) return 0; if (!IsDialogMessage(g_me, &m)) { TranslateMessage(&m); DispatchMessage(&m); } }
     if (g_moving) { Slide(); if (FAILED(DwmFlush())) Sleep(8); } else WaitMessage();

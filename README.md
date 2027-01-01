@@ -38,9 +38,13 @@ Run `Backdrop.exe`. Its window opens, and afterwards it sits by the clock.
   ones made in Wallpaper Engine come along the first time.
 - **The icon by the clock** opens a small panel with Previous, Pause and Next. Double-click it for the window, right-click
   it for the playlists, Turn off and Exit. Turned off, the normal desktop picture is back.
-- **Settings > Desktop** can hide the desktop icons or let them fade away while the mouse rests, give Windows the
-  wallpaper's colour, and put the same picture on the lock screen. All of it starts switched off, and your own colour and
-  picture come back when you switch it off again.
+- **Settings > Desktop** can hide the desktop icons, or let them fade away after a few seconds and bring them back when
+  you move the mouse or click the desktop. The mouse pointer can go too, while the mouse rests or while you type. It can
+  also give Windows the wallpaper's colour and put the same picture on the lock screen. All of it starts switched off,
+  and your own colour and picture come back when you switch it off again.
+- **Hiding the pointer** is Windows' own doing, so it works in every app and comes back with the first movement or
+  click. Games and other full screen apps are left alone. To notice typing, Backdrop hears that a key was pressed, only
+  while that switch is on and the pointer can be seen. Which key it was is never kept or written down.
 
 It can also be told what to do from a script:
 
@@ -81,7 +85,7 @@ Needs the Visual Studio 2022 C++ build tools with a Windows 11 SDK, and PowerShe
 
 The programs land in `out`. The tests run the real programs against a pretend desktop placed off screen: covering,
 crashing, locking, an Explorer restart, two screens, switching quickly, broken files, recording, playlists and their
-hours, the panel, and memory over time.
+hours, icons, the pointer, the panel, and memory over time. They never touch the real icons or the real pointer.
 
 ## Not done yet
 
