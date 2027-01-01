@@ -63,7 +63,7 @@ function details(id) {
     : S.bad.has(id) ? `<div class="grp"><b>Why it won't play</b><p>The ${w.type === 'Video' ? 'video' : 'picture'} is damaged or uses a format Windows can't read. ${w.steam ? 'On its Steam page, press Unsubscribe and then Subscribe to download it again, or hide it.' : 'Try another copy of the file.'}</p></div>` : '';
   sh.innerHTML = `<div class="top"><span>Details</span>${stepper}<button class="ib" data-act="sx" aria-label="Close details" data-tip="Close">${ic(I.x)}</button></div>
     <div class="pv" id="pv">${w.type === 'Video' && v && !still.matches ? `<video src="${esc(v)}" ${img(w) ? `poster="${esc(img(w))}"` : ''} data-dress="${id}" muted loop autoplay playsinline></video>` : `<img ${w.type === 'Picture' && fact(w)?.ok && fact(w).url ? `src="${esc(fact(w).url)}"` : src(w)} data-dress="${id}" alt="">`}</div>
-    <h2>${esc(w.title)}</h2>${w.by ? `<p class="mut">by ${esc(w.by)}</p>` : ''}<div class="row act"><button class="btn pri" data-act="sset"></button><button class="btn" data-act="sfav" aria-pressed="${S.favs.has(id)}" aria-label="Favourite" data-tip="Favourite">${ic(S.favs.has(id) ? I.heartOn : I.heart)}</button><button class="btn" data-act="smore" aria-label="More" aria-haspopup="menu" data-tip="More">${ic(I.more)}</button></div>${problem}
+    <h2>${esc(w.title)}</h2>${w.by ? `<p class="mut">by ${esc(w.by)}</p>` : ''}<div class="row act"><button class="btn pri" data-act="sset"></button><button class="btn" data-act="sfav" aria-pressed="${S.favs.has(id)}" aria-label="Favourite" data-tip="Favourite">${ic(S.favs.has(id) ? I.heartOn : I.heart)}</button>${w === GHOST ? '' : `<button class="btn" data-act="spl" aria-label="Playlists" aria-haspopup="menu" data-tip="Add to a playlist">${ic(I.add)}</button>`}<button class="btn" data-act="smore" aria-label="More" aria-haspopup="menu" data-tip="More">${ic(I.more)}</button></div>${problem}
     ${settingsOf(id)}
     <div class="grp"><div class="hd"><b>About</b></div><dl id="facts"></dl></div>`;
   if (old && $('#pv') && old.firstElementChild?.tagName === $('#pv').firstElementChild?.tagName) { $('#pv').replaceWith(old); $('video', old)?.play().catch(() => {}); }
@@ -108,7 +108,7 @@ function forAll(id) {
 }
 
 const SHEET = {
-  sset: b => { if (b.getAttribute('aria-disabled') === 'true') return; setWall(sheetId); }, sprev: () => sheetStep(-1), snext: () => sheetStep(1), sfav: () => fav(sheetId), smore: b => menu(b, () => moreItems(sheetId), 'More'),
+  sset: b => { if (b.getAttribute('aria-disabled') === 'true') return; setWall(sheetId, inPl()); }, spl: b => plMenu(b, sheetId), sprev: () => sheetStep(-1), snext: () => sheetStep(1), sfav: () => fav(sheetId), smore: b => menu(b, () => moreItems(sheetId), 'More'),
   fit: b => { setWp(sheetId, { fit: b.dataset.v }); details(sheetId); }, look: b => { setWp(sheetId, { look: b.dataset.v }); press(b); grab(sheetId); }, flip: b => { setWp(sheetId, { flip: !wp(sheetId).flip }); b.setAttribute('aria-checked', wp(sheetId).flip); grab(sheetId); },
   adj: () => { S.adj = !S.adj; details(sheetId); }, wsound: () => { put('sound', 1); paintNow(); details(sheetId); },
   wreset: () => { const id = sheetId, was = S.wp[id]; S.wp[id] = {}; setWp(id, {}); details(id); toast('Settings are back to normal.', { label: 'Undo', fn: () => { S.wp[id] = was; setWp(id, {}); if (sheetId === id) details(id); } }); },

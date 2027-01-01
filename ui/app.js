@@ -3,11 +3,11 @@
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const ic = c => `<i class="ic" aria-hidden="true">&#x${c};</i>`;
-const I = { play: 'F5B0', pause: 'F8AE', prev: 'E892', next: 'E893', heart: 'EB51', heartOn: 'EB52', more: 'E712', search: 'E721', x: 'E711', check: 'E73E', add: 'E710', down: 'E70D', vol: 'E767', mute: 'E74F', del: 'E74D', info: 'E946', globe: 'E774', power: 'E7E8', hide: 'ED1A', filter: 'E71C', warn: 'E7BA', left: 'E76B', right: 'E76C', folder: 'E8B7', copy: 'E8C8', all: 'E8B3' };
+const I = { play: 'F5B0', pause: 'F8AE', prev: 'E892', next: 'E893', heart: 'EB51', heartOn: 'EB52', more: 'E712', search: 'E721', x: 'E711', check: 'E73E', add: 'E710', down: 'E70D', vol: 'E767', mute: 'E74F', del: 'E74D', info: 'E946', globe: 'E774', power: 'E7E8', hide: 'ED1A', filter: 'E71C', warn: 'E7BA', left: 'E76B', right: 'E76C', folder: 'E8B7', copy: 'E8C8', all: 'E8B3', back: 'E72B', list: 'E90B', edit: 'E70F' };
 const plural = (n, one, many = one + 's') => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
 const short = (t, n = 44) => t.length > n ? t.slice(0, n).trimEnd() + '…' : t;
 const still = matchMedia('(prefers-reduced-motion: reduce)');
-const S = { view: 'library', now: null, setting: null, on: false, playing: false, q: '', sort: 'recent', favOnly: false, lf: F0(), size: 'm', favs: new Set(), hidden: new Set(), bad: new Map(), sec: 'general', wp: {}, adj: false, y: {}, firstrun: false, noteOff: false, screens: [], looks: {}, version: '', keys: {}, rules: [] };
+const S = { view: 'library', now: null, setting: null, on: false, playing: false, q: '', sort: 'recent', favOnly: false, lf: F0(), size: 'm', favs: new Set(), hidden: new Set(), bad: new Map(), sec: 'general', wp: {}, adj: false, y: {}, firstrun: false, noteOff: false, screens: [], looks: {}, version: '', keys: {}, rules: [], playlists: [], list: '', pl: null };
 let jobs = {};
 const later = (k, ms, fn) => { clearTimeout(jobs[k]); jobs[k] = setTimeout(fn, ms); };
 
@@ -15,12 +15,13 @@ const later = (k, ms, fn) => { clearTimeout(jobs[k]); jobs[k] = setTimeout(fn, m
 function boot(d) {
   const own = parse(d.own); S.looks = d.looks; S.screens = d.screens; S.version = d.version; S.engine = d.engine; screenShape(); maxed(d.max);
   if (own) { S.favs = new Set(own.favs ?? []); S.hidden = new Set(own.hidden ?? []); if (SORTS[own.sort]) S.sort = own.sort; if (SIZES[own.size]) S.size = own.size; OWN = (own.own ?? []).filter(w => w?.id && w.file && w.title); }
-  build(d.items, d.cache); S.firstrun = !own && LIB.length > 0; if (!own) S.bring = d.config; check();
+  build(d.items, d.cache); S.firstrun = !own && LIB.length > 0; if (!own) S.bring = d.config; if (d.lists === null) { bringLists(d.config); S.brought = !!own; } else { readLists(d.lists); syncLists.t = d.lists; } check();
 }
 /* the first picture waits for both: what is on this PC, and what the controller is doing */
 function begin(anyway) {
-  if (started || !S.version || (!C && !anyway) || (all().length && !all().some(w => F[w.file]))) return; if (!C) { later('begin', 1500, () => say('tell')); return; } started = true; factsIn.k = JSON.stringify(all().map(w => [w.id, missingFile(w)]));
-  if (S.bring) bringOver(S.bring); S.bring = null; theme(); document.body.classList.add('ready'); render(); askStills(); maxPlace(); $('#page').focus({ preventScroll: true });
+  if (started || !S.version || (!C && !anyway) || (all().length && !all().some(w => F[w.file]))) return; if (!C) { later('begin', 1500, () => say('tell')); return; } started = true; S.list = plOf(C?.list) ? C.list : ''; factsIn.k = JSON.stringify(all().map(w => [w.id, missingFile(w)]));
+  if (S.bring) bringOver(S.bring); S.bring = null; syncLists(); theme(); document.body.classList.add('ready'); render(); askStills(); maxPlace(); $('#page').focus({ preventScroll: true });
+  const b = S.brought ? S.playlists : []; S.brought = false; if (b.length) toast(b.length === 1 ? `Your ${short(b[0].name, 30)} playlist from Wallpaper Engine is here.` : `Your ${b.length} playlists from Wallpaper Engine are here.`, { label: 'Show me', fn: () => { go('playlists'); if (b.length === 1) { S.pl = b[0].id; render(); } } }, 12000);          // he already used Backdrop before it had playlists
 }
 /* the first time: the speed, volume and flip each video had in Wallpaper Engine */
 function bringOver(text) {
@@ -34,19 +35,19 @@ function screenShape() { const s = mainScreen(); document.documentElement.style.
 function mica() { const w = S.on && get(S.now), u = w ? img(w) : ''; $('#mica').style.backgroundImage = u ? `url("${u}")` : 'linear-gradient(160deg,#22384d,#0b151e)'; }
 /* something changed that this window didn't ask for, or an answer came */
 function changed(was) {
-  if (!was || was.set.theme !== C.set.theme) theme(); if (was && (was.set.sound !== C.set.sound || was.now?.id !== C.now?.id) && sheetId) details(sheetId); if (was && was.set.mature !== C.set.mature && S.view === 'library') libGrid(true);
+  if (!was || was.set.theme !== C.set.theme) theme(); if (was && (was.set.sound !== C.set.sound || was.now?.id !== C.now?.id) && sheetId) details(sheetId); if (was && was.set.mature !== C.set.mature) redraw(); if (was && was.start !== C.start && S.view === 'playlists') again();
   mica(); paint(); note(); aboutNow(); settingsSync();
 }
-function setWall(id) {
+function setWall(id, list = '') {                                    // list: the playlist it is started from
   const w = get(id); if (!w || S.setting === id) return; if (missingFile(w)) return missing(id);
-  if (S.on && S.now === id && !S.setting && !C.trouble) { if (!S.playing) playPause(); return; }
-  S.setting = id; S.bad.delete(id); paint(); ask(`show\t${id}\t${line(w.file)}\t${line(w.title)}`);
+  if (S.on && S.now === id && !S.setting && !C.trouble && (!list || list === S.list)) { if (!S.playing) playPause(); return; }
+  S.setting = id; S.bad.delete(id); paint(); ask(`show\t${id}\t${line(w.file)}\t${line(w.title)}${list ? `\t${list}` : ''}`);
 }
 function cantPlay(p, trouble) {
   const w = get(p.id), slow = C.slow; S.bad.set(p.id, slow); if (S.setting === p.id) S.setting = null; paint(); if (sheetId === p.id) details(p.id);
   toast(`“${short(p.title)}” ${slow ? 'took too long to start' : "can't be played"}.${trouble ? '' : ' Your last wallpaper is still on.'}`, w && sheetId !== p.id ? { label: 'Why?', fn: () => details(p.id) } : null, 7000, true);
 }
-const step = d => ask(d > 0 ? 'next' : 'prev');
+const step = d => { const p = d > 0 && plOf(S.list); if (p && itemsOf(p).length < 2) return toast(`“${short(p.name)}” has only this wallpaper.`); ask(d > 0 ? 'next' : 'prev'); };
 function playPause() { if (!S.on || C.trouble) { S.on = S.playing = true; ask('on'); } else { S.playing = !S.playing; ask(S.playing ? 'resume' : 'pause'); } paint(); }
 function turnOff() { S.on = false; S.setting = null; ask('off'); mica(); paint(); }
 
@@ -56,8 +57,8 @@ const searchBox = (id, val, ph) => `<div class="search">${ic(I.search)}<input cl
 const sw = (k, on, label) => `<button class="sw" role="switch" aria-checked="${!!on}" data-act="sw" data-k="${k}" aria-label="${label}"></button>`;
 const src = w => img(w) ? `src="${esc(img(w))}"` : '';
 function card(w, o = {}) {
-  return `<article class="card" data-id="${w.id}"><button class="shot" data-act="set" aria-label="Set as wallpaper: ${esc(w.title)}"><img ${src(w)} alt="" decoding="async" ${o.far ? 'loading="lazy"' : ''} data-dress="${w.id}" style="${dressCss(w.id)}"><span class="cap"></span></button>
-  <button class="ib fav" data-act="fav" aria-pressed="false" aria-label="Favourite" data-tip="Favourite">${ic(I.heart)}</button><button class="ib more" data-act="more" aria-label="More for ${esc(w.title)}" aria-haspopup="menu">${ic(I.more)}</button>
+  const pick = o.act === 'pick'; return `<article class="card" data-id="${w.id}" ${o.drag ? 'draggable="true"' : ''}><button class="shot" data-act="${o.act ?? 'set'}" aria-label="${pick ? 'Choose' : 'Set as wallpaper:'} ${esc(w.title)}"><img ${src(w)} alt="" draggable="false" decoding="async" ${o.far ? 'loading="lazy"' : ''} data-dress="${w.id}" style="${dressCss(w.id)}">${pick ? `<span class="tick">${ic(I.check)}</span>` : '<span class="cap"></span>'}</button>
+  ${pick ? '' : `<button class="ib fav" data-act="fav" aria-pressed="false" aria-label="Favourite" data-tip="Favourite">${ic(I.heart)}</button><button class="ib more" data-act="more" aria-label="More for ${esc(w.title)}" aria-haspopup="menu">${ic(I.more)}</button>`}
   <h3 title="${esc(w.title)}">${hl(w.title, o.q)}</h3></article>`;
 }
 const HERE = 'On your desktop';
@@ -66,15 +67,15 @@ function paint() {
     const id = c.dataset.id, w = get(id), busy = S.setting === id, now = S.on && S.now === id && !busy, bad = !!w && missingFile(w), cp = $('.cap', c);
     c.classList.toggle('now', now); c.classList.toggle('busy', busy); c.classList.toggle('bad', bad);
     const f = $('.fav', c), on = S.favs.has(id); if (f.getAttribute('aria-pressed') !== String(on)) { f.setAttribute('aria-pressed', on); f.innerHTML = ic(on ? I.heartOn : I.heart); }
-    const h = busy ? '<span class="ring"></span>Setting…' : bad ? `${ic(I.warn)}File missing` : now ? `${ic(S.playing ? I.play : I.pause)}${HERE}` : 'Set as wallpaper'; if (cp.dataset.h !== h) { cp.dataset.h = h; cp.innerHTML = h; }
+    const h = busy ? '<span class="ring"></span>Setting…' : bad ? `${ic(I.warn)}File missing` : now ? `${ic(S.playing ? I.play : I.pause)}${HERE}` : inPl() ? 'Play from here' : 'Set as wallpaper'; if (cp.dataset.h !== h) { cp.dataset.h = h; cp.innerHTML = h; }
   });
-  paintNow();
-  const sb = $('#sheet [data-act=sset]'); if (sb && sheetId) { const here = S.on && S.now === sheetId && !C.trouble, busy = S.setting === sheetId, h = busy ? '<span class="ring"></span>Setting…' : here ? HERE : 'Set as wallpaper'; if (sb.dataset.h !== h) { sb.dataset.h = h; sb.innerHTML = h; here || busy ? sb.setAttribute('aria-disabled', 'true') : sb.removeAttribute('aria-disabled'); } }
+  paintNow(); if (S.view === 'playlists') paintLists();
+  const sb = $('#sheet [data-act=sset]'); if (sb && sheetId) { const here = S.on && S.now === sheetId && !C.trouble, busy = S.setting === sheetId, h = busy ? '<span class="ring"></span>Setting…' : here ? HERE : inPl() ? 'Play from here' : 'Set as wallpaper'; if (sb.dataset.h !== h) { sb.dataset.h = h; sb.innerHTML = h; here || busy ? sb.setAttribute('aria-disabled', 'true') : sb.removeAttribute('aria-disabled'); } }
 }
 function statusText(w) {
   if (!w) return 'Choose one in your library'; if (!get(S.now)) return 'Setting…'; if (!S.on) return 'Your normal desktop picture is showing'; if (C.trouble) return "It can't be played"; if (!S.playing) return 'Paused';
   if (C.why === 'rule') return `Stopped while ${C.rules.find(r => r.exe.toLowerCase() === C.rule.toLowerCase())?.app ?? C.rule} is open`;
-  return { battery: 'Paused to save your battery', covered: 'Stopped while your desktop is covered', app: 'Paused while you use another app', locked: 'Stopped' }[C.why] ?? (w.type === 'Picture' ? 'A still picture' : 'Playing');
+  const p = plOf(S.list); return { battery: 'Paused to save your battery', covered: 'Stopped while your desktop is covered', app: 'Paused while you use another app', locked: 'Stopped' }[C.why] ?? (p ? `${short(p.name, 30)} playlist${nextText(p)}` : w.type === 'Picture' ? 'A still picture' : 'Playing');
 }
 function paintNow() {
   const w = get(S.now) ?? get(S.setting), n = $('#now'), none = !w, l = w && S.on && C.copy?.key === keyOf(w) ? C.copy : null;
@@ -114,6 +115,11 @@ function regrid(fn, move) {
   if (!move || still.matches) return;
   now.map(c => [c, was.get(c.dataset.id)?.[1], c.getBoundingClientRect()]).forEach(([c, a, b]) => { if (b.top > innerHeight) return; if (!a) c.animate({ opacity: [0, 1] }, 200); else if (Math.abs(a.x - b.x) + Math.abs(a.y - b.y) > 1) c.animate({ translate: [`${a.x - b.x}px ${a.y - b.y}px`, '0 0'] }, { duration: 260, easing: 'cubic-bezier(.2, .8, .2, 1)' }); });
 }
+/* cards make room while one is dragged */
+function glide(fn) {
+  const r = $$('#plg .card'), was = r.map(c => c.getBoundingClientRect()); fn(); if (still.matches) return;
+  r.forEach((c, i) => { const b = c.getBoundingClientRect(), x = was[i].x - b.x, y = was[i].y - b.y; if (!x && !y) return; c.dataset.go = 1; c.animate({ translate: [`${x}px ${y}px`, '0 0'] }, { duration: 160, easing: 'cubic-bezier(.2, .8, .2, 1)' }).finished.catch(() => {}).then(() => { delete c.dataset.go; }); });
+}
 const libGrid = move => { if (!$('#res')) return library(); regrid(libDraw, move); };
 function libDraw() {
   const r = list(), n = all().filter(shows).length, filtered = S.q.trim() || S.favOnly || fcount(S.lf), mature = all().filter(w => w.rating === 'Mature' && !S.hidden.has(w.id)).length, tail = filtered ? '' : [mature && !S.mature && `${plural(mature, 'mature wallpaper')} ${mature === 1 ? 'is' : 'are'} hidden. <button class="lnk" data-act="showmature">Show ${mature === 1 ? 'it' : 'them'}</button>`, laterText()].filter(Boolean).map(t => `<p>${t}</p>`).join('');
@@ -135,7 +141,8 @@ function missing(id) {
 }
 const fav = id => { S.favs.has(id) ? S.favs.delete(id) : S.favs.add(id); store(); if (S.view === 'library' && S.favOnly) libGrid(true); else paint(); if (sheetId === id) details(id); if (S.favs.has(id) && !still.matches) $$(`.card[data-id="${id}"] .fav .ic, #sheet [data-act=sfav] .ic`).forEach(i => i.animate({ scale: [1, 1.35, 1] }, { duration: 240, easing: 'ease-out' })); };
 function wmenu(a, id) {
-  menu(a, () => mi('Set as wallpaper', () => setWall(id), { ic: I.play }) + mi('Details and settings', () => details(id), { ic: I.info }) + mi(S.favs.has(id) ? 'Remove from favourites' : 'Add to favourites', () => fav(id), { ic: S.favs.has(id) ? I.heartOn : I.heart }) + '<hr>' + moreItems(id), 'Wallpaper actions');
+  const p = plOf(inPl()), row = p ? itemsOf(p) : [], i = row.indexOf(id);
+  menu(a, () => mi(p ? 'Play from here' : 'Set as wallpaper', () => setWall(id, inPl()), { ic: I.play }) + mi('Details and settings', () => details(id), { ic: I.info }) + mi('Add to a playlist', () => plMenu(a, id), { ic: I.add }) + mi(S.favs.has(id) ? 'Remove from favourites' : 'Add to favourites', () => fav(id), { ic: S.favs.has(id) ? I.heartOn : I.heart }) + '<hr>' + (!p ? moreItems(id) : (!p.shuffle && i > 0 ? mi('Move earlier', () => move(p, i, i - 1), { ic: I.left }) : '') + (!p.shuffle && i < row.length - 1 ? mi('Move later', () => move(p, i, i + 1), { ic: I.right }) : '') + mi('Remove from this playlist', () => setItems(p, p.items.filter(x => x !== id), `Removed from “${short(p.name)}”.`), { ic: I.x })), 'Wallpaper actions');
 }
 function moreItems(id) {                                 // the same lower half in a card's menu and in the details sheet
   const w = get(id), listed = w !== GHOST;
@@ -181,36 +188,37 @@ function soundPop(a) {
 
 /* ---------- first run, frame ---------- */
 function firstRun() {
-  const pics = list().slice(0, 12);
-  $('#page').innerHTML = `<div class="fr"><div><h1>Your wallpapers are already here</h1><p>Found ${plural(all().filter(w => w.type === 'Video').length, 'video')} from Wallpaper Engine. Nothing was moved or changed.</p><div class="sheetl"><div class="sr"><div>Start with Windows<small>Your wallpaper comes back when you sign in.</small></div>${sw('start', S.start, 'Start with Windows')}</div></div><div class="row"><button class="btn pri" data-act="frgo">Choose a wallpaper</button></div></div><div class="wallx" aria-hidden="true">${pics.map(w => `<img ${src(w)} data-of="${w.id}" alt="">`).join('')}</div></div>`;
+  const pics = list().slice(0, 12), p = S.playlists.find(x => itemsOf(x).length);
+  $('#page').innerHTML = `<div class="fr"><div><h1>Your wallpapers are already here</h1><p>Found ${plural(all().filter(w => w.type === 'Video').length, 'video')} from Wallpaper Engine${p ? `, with your ${esc(short(p.name, 30))} playlist` : ''}. Nothing was moved or changed.</p><div class="sheetl"><div class="sr"><div>Start with Windows<small>Your wallpaper comes back when you sign in.</small></div>${sw('start', S.start, 'Start with Windows')}</div></div><div class="row">${p ? `<button class="btn pri" data-act="frplay" data-pl="${p.id}">Play my ${esc(short(p.name, 30))} playlist</button><button class="btn" data-act="frgo">Look around first</button>` : '<button class="btn pri" data-act="frgo">Choose a wallpaper</button>'}</div></div><div class="wallx" aria-hidden="true">${pics.map(w => `<img ${src(w)} data-of="${w.id}" alt="">`).join('')}</div></div>`;
 }
 function render() {
   const v = S.view; closePop(true); closeModal(); closeSheet();
   $$('[data-view]').forEach(b => { if (b.closest('#bar-top')) b.dataset.view === v && !S.firstrun ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'); });
   $('#tabs').style.visibility = $('#gear').style.visibility = S.firstrun ? 'hidden' : '';
-  if (S.firstrun) firstRun(); else ({ library, settings })[v](); note(); $('#page').scrollTop = S.y[v] ?? 0; $('#win').dataset.pics = S.size; paintNow(); mica(); lift();
+  if (S.firstrun) firstRun(); else ({ library, playlists, settings })[v](); note(); $('#page').scrollTop = S.y[spot()] ?? 0; $('#win').dataset.pics = S.size; paintNow(); mica(); lift();
 }
+const spot = () => inPl() ? 'pl' : S.view, keepSpot = () => { if (S.view !== 'settings') S.y[spot()] = $('#page').scrollTop; };          // every page comes back where it was left; Settings starts at its top
 const arrive = () => { if (!still.matches) $('#page').animate({ opacity: [0, 1], translate: ['0 8px', '0 0'] }, { duration: 170, easing: 'cubic-bezier(.2, .8, .2, 1)' }); };
 /* one level back: the mouse's back button and Alt + Left */
-function outOne() { if (!$('#pop').hidden) return closePop(); if (!$('#modal').hidden) return closeModal(); if (!$('#sheet').hidden) return closeSheet(); if (S.view === 'settings') go('library'); }
-const go = v => { if (S.view === 'library') S.y.library = $('#page').scrollTop; if (S.view === v) S.y[v] = 0; S.view = v; render(); arrive(); $('#page').focus({ preventScroll: true }); };        // pressing the tab you're on goes to its top
+function outOne() { if (!$('#pop').hidden) return closePop(); if (!$('#modal').hidden) return closeModal(); if (!$('#sheet').hidden) return closeSheet(); if (inPl()) return A.allpl(); if (S.view === 'settings') go('library'); }
+const go = v => { keepSpot(); if (spot() === v) S.y[v] = 0; if (S.view === v) S.pl = null; S.view = v; render(); arrive(); $('#page').focus({ preventScroll: true }); };        // pressing the tab you're on goes to its top
 const maxed = on => { const b = $('#max'); b.innerHTML = ic(on ? 'E923' : 'E922'); b.setAttribute('aria-label', on ? 'Restore' : 'Maximise'); maxPlace(); };
 /* where the maximise button is, so Windows can offer its snap layouts there */
 function maxPlace() { const r = $('#max').getBoundingClientRect(), k = devicePixelRatio, t = [r.left, r.top, r.width, r.height].map(v => Math.round(v * k)).join(' '); if (t !== maxPlace.t) { maxPlace.t = t; say('maxrect', t); } }
 
 /* ---------- clicks ---------- */
 const A = {
-  set: (b, id) => setWall(id), fav: (b, id) => fav(id), more: (b, id) => wmenu(b, id),
+  set: (b, id) => setWall(id, inPl()), fav: (b, id) => fav(id), more: (b, id) => wmenu(b, id),
   mi: b => { const fn = mfn[+b.dataset.i]; closePop(); fn(); }, mx: closeModal, sx: closeSheet,
   prev: () => step(-1), next: () => step(1), pp: playPause, off: () => S.on ? turnOff() : playPause(), sound: soundPop, nowinfo: () => S.on ? details(S.now ?? S.setting) : playPause(),
   sort: b => menu(b, () => '<div class="mh">Sort by</div>' + Object.entries(SORTS).map(([k, t]) => mi(t, () => { S.sort = k; store(); libGrid(); $('#page').scrollTop = 0; }, { on: S.sort === k })).join('') + '<hr><div class="mh">Picture size</div>' + Object.entries(SIZES).map(([k, t]) => mi(t, () => { S.size = k; store(); $('#win').dataset.pics = k; $('[data-act=sort]')?.focus(); }, { on: S.size === k })).join(''), 'Sort and picture size'),
-  favonly: b => { S.favOnly = !S.favOnly; b.setAttribute('aria-pressed', S.favOnly); b.innerHTML = ic(S.favOnly ? I.heartOn : I.heart) + '<span class="lbl">Favourites</span>'; libGrid(true); }, showall: () => { S.q = ''; S.favOnly = false; S.lf = F0(); library(); $('#page').focus({ preventScroll: true }); }, showmature: () => { put('mature', 1); libGrid(true); $('#page').focus({ preventScroll: true }); },
+  favonly: b => { S.favOnly = !S.favOnly; b.setAttribute('aria-pressed', S.favOnly); b.innerHTML = ic(S.favOnly ? I.heartOn : I.heart) + '<span class="lbl">Favourites</span>'; libGrid(true); }, showall: () => { S.q = ''; S.favOnly = false; S.lf = F0(); library(); $('#page').focus({ preventScroll: true }); }, showmature: () => { put('mature', 1); redraw(); $('#page').focus({ preventScroll: true }); },
   add: () => say('add'), clear: b => { const i = $('#' + b.dataset.for); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); i.focus(); },
-  sw: b => { const k = b.dataset.k, on = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', on); if (k === 'unk') { S.lf.unk = on; return ffresh(); } if (k === 'start') { C.start = on; pull(); return ask(`sets\nstart\t${on ? 1 : 0}`); } put(k, on ? 1 : 0); if (k === 'mature' && S.view === 'library') ffresh(); if (k === 'sound') { paintNow(); if (sheetId) details(sheetId); } if (S.view === 'settings') { keepY(settings); if (!$('#pop').hidden) $('#pop .sw')?.focus(); } },
+  sw: b => { const k = b.dataset.k, on = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', on); if (k === 'shuffle') { plOf(S.pl).shuffle = on; syncLists(); again(); return $('.opts .sw').focus(); } if (k === 'unk') { S.lf.unk = on; return ffresh(); } if (k === 'start') { C.start = on; pull(); return ask(`sets\nstart\t${on ? 1 : 0}`); } put(k, on ? 1 : 0); if (k === 'mature') { syncLists(); if (S.view === 'library') ffresh(); } if (k === 'sound') { paintNow(); if (sheetId) details(sheetId); } if (S.view === 'settings') { keepY(settings); if (!$('#pop').hidden) $('#pop .sw')?.focus(); } },
   key: b => record(b), close: () => say('close'), min: () => say('min'), max: () => say('max'),
   stopwe: b => { if (b.dataset.busy) return; b.dataset.busy = 1; b.innerHTML = '<span class="ring"></span>Stopping…'; say('stopother'); let n = 0; const look = () => { say('tell'); if (++n < 10) return later('we', 600, look); $('#note').hidden = true; note(); toast("Wallpaper Engine didn't stop. You can quit it from its own icon beside the clock.", null, 8000, true); }; later('we', 500, look); }, notex: () => { S.noteOff = true; note(); },
-  ...SHEET, ...BROWSE, ...SETTINGS,
-  frgo: () => { S.firstrun = false; store(); render(); arrive(); $('#page .shot')?.focus({ preventScroll: true }); },
+  ...SHEET, ...BROWSE, ...LISTS, ...SETTINGS,
+  frgo: () => { S.firstrun = false; store(); render(); arrive(); $('#page .shot')?.focus({ preventScroll: true }); }, frplay: b => { A.frgo(); playPl(plOf(b.dataset.pl)); },
 };
 const press = b => $$('button', b.parentElement).forEach(x => x.setAttribute('aria-pressed', x === b));
 const keepY = fn => { const y = $('#page').scrollTop; fn(); $('#page').scrollTop = y; };
@@ -243,9 +251,9 @@ document.addEventListener('keydown', e => {
   if (((e.key === '/' && !typing) || (e.ctrlKey && e.key.toLowerCase() === 'f')) && m.hidden) { const s = $('#page .search input'); if (s) { e.preventDefault(); closeSheet(); s.focus(); s.select(); } return; }
   if (!$('#sheet').hidden && m.hidden && p.hidden && !typing && ['ArrowLeft', 'ArrowRight'].includes(e.key)) { e.preventDefault(); return sheetStep(e.key === 'ArrowRight' ? 1 : -1); }
   const c = document.activeElement?.closest?.('.card'); if (!c || typing) return;
-  if (e.key.toLowerCase() === 'f' && !e.ctrlKey) return fav(c.dataset.id);
-  if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); A.more($('.more', c), c.dataset.id); return; }
-  if (e.key.startsWith('Arrow')) { const r = $$('.card', c.parentElement), i = r.indexOf(c), cols = r.filter(x => x.offsetTop === r[0].offsetTop).length, n = r[i + { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols }[e.key]]; if (n) { e.preventDefault(); $('.shot', n).focus(); n.scrollIntoView({ block: 'nearest' }); } }
+  if (e.key.toLowerCase() === 'f' && !e.ctrlKey && m.hidden) return fav(c.dataset.id);
+  if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) && m.hidden) { e.preventDefault(); A.more($('.more', c), c.dataset.id); return; }
+  if (e.key.startsWith('Arrow')) { const r = $$('.card:not([hidden])', c.parentElement), i = r.indexOf(c), cols = r.filter(x => x.offsetTop === r[0].offsetTop).length, n = r[i + { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols }[e.key]]; if (n) { e.preventDefault(); $('.shot', n).focus(); n.scrollIntoView({ block: 'nearest' }); } }
 });
 /* previews move on hover */
 document.addEventListener('pointerover', e => { const s = e.target.closest?.('.card .shot'); if (!s || s.dataset.h || still.matches) return; const w = get(s.closest('.card').dataset.id), u = w?.type === 'Video' && !S.bad.has(w.id) && film(w); if (!u) return; s.dataset.h = 1;
@@ -262,11 +270,15 @@ const lift = () => { const g = $('#page'), h = $('#page > .head'); g.classList.t
 $('#page').addEventListener('scroll', lift, { passive: true }); addEventListener('resize', () => { lift(); maxPlace(); if (!$('#pop').hidden) closePop(); });
 /* Ctrl + scroll changes the picture size, as in File Explorer */
 let sized = 0; $('#win').addEventListener('wheel', e => { if (!e.ctrlKey) return; e.preventDefault(); if (!$('#page .grid') || Date.now() - sized < 180) return; const k = Object.keys(SIZES), v = k[k.indexOf(S.size) + (e.deltaY < 0 ? 1 : -1)]; if (!v) return; sized = Date.now(); S.size = v; store(); $('#win').dataset.pics = v; }, { passive: false });
-/* dropping files; nothing else can be dragged in or out */
-const dz = document.documentElement; dz.addEventListener('dragstart', e => e.preventDefault());
-dz.addEventListener('dragover', e => { e.preventDefault(); const f = [...e.dataTransfer.types].includes('Files') && started; e.dataTransfer.dropEffect = f ? 'copy' : 'none'; if (f) $('#drop').hidden = false; });
+/* dropping files, and putting a playlist in order; nothing else can be dragged in or out */
+let dragId = null; const dz = document.documentElement;
+dz.addEventListener('dragstart', e => { const c = e.target.closest?.('#plg .card[draggable]'); if (!c) return e.preventDefault(); dragId = c.dataset.id; dropTip(); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); setTimeout(() => c.classList.add('drag')); });
+dz.addEventListener('dragenter', e => { e.preventDefault(); if (dragId) e.dataTransfer.dropEffect = 'move'; });          // without this, letting go right after crossing onto another picture counts as nowhere
+dz.addEventListener('dragover', e => { e.preventDefault(); if (dragId) { e.dataTransfer.dropEffect = 'move'; const o = e.target.closest?.('#plg .card'), c = $(`#plg [data-id="${dragId}"]`); if (o && c && o !== c && !o.dataset.go) { const b = o.getBoundingClientRect(), after = e.clientX > b.left + b.width / 2, at = after ? o.nextElementSibling : o; if (at !== c && !(after && o.nextElementSibling === c)) glide(() => o.parentElement.insertBefore(c, at)); } return; } const f = [...e.dataTransfer.types].includes('Files') && started; e.dataTransfer.dropEffect = f ? 'copy' : 'none'; if (f && $('#drop').hidden) { const p = plOf(inPl()); $('#drop span').textContent = `Drop to add to ${p ? `“${short(p.name)}”` : 'your library'}`; $('#drop').hidden = false; } });
 dz.addEventListener('dragleave', e => { if (!e.relatedTarget) $('#drop').hidden = true; });
-dz.addEventListener('drop', e => { e.preventDefault(); $('#drop').hidden = true; if (started && e.dataTransfer.files.length) say('drop', '', e.dataTransfer.files); });
+const dropped = keep => { if (!dragId) return; dragId = null; const p = plOf(inPl()), n = $$('#plg .card').map(c => c.dataset.id); if (keep && p && n.join() !== itemsOf(p).join()) setItems(p, reorder(p, n)); else again(true); };
+dz.addEventListener('dragend', () => dropped(false));
+dz.addEventListener('drop', e => { e.preventDefault(); $('#drop').hidden = true; if (dragId) return dropped(true); if (started && e.dataTransfer.files.length) say('drop', '', e.dataTransfer.files); });
 /* coming back to the window: files may have moved meanwhile. Hidden: nothing moves in here */
 addEventListener('focus', () => { if (started) check(); }); addEventListener('blur', stopRec);
 document.addEventListener('visibilitychange', () => { const v = $('#sheet video'); if (v) document.hidden ? v.pause() : v.play().catch(() => {}); if (document.hidden) $$('.shot video').forEach(x => x.remove()); else if (started) measure(); });

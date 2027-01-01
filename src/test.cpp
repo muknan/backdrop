@@ -5,6 +5,7 @@
 // Any two short videos will do. Runs with different lane numbers can go side by side. Locking, sleeping, a second screen and an Explorer restart are imitated here; the real
 // ones still need trying by hand.
 #include "common.h"
+#include <thread>
 #include <shellapi.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -29,7 +30,7 @@ void Pump() { MSG m; while (PeekMessage(&m, nullptr, 0, 0, PM_REMOVE)) DispatchM
 void Rest(int ms) { ULONGLONG t = GetTickCount64() + ms; for (;;) { Pump(); LONGLONG l = (LONGLONG)(t - GetTickCount64()); if (l <= 0) return; MsgWaitForMultipleObjects(0, nullptr, FALSE, (DWORD)std::min<LONGLONG>(l, 10), QS_ALLINPUT); } }
 int Until(const std::function<bool()>& yes, int most) { ULONGLONG t = GetTickCount64(); while (!yes()) { if (GetTickCount64() - t > (ULONGLONG)most) return -1; Rest(5); } return (int)(GetTickCount64() - t); }
 void Check(bool ok, const char* what, double n = -1) { (ok ? g_passed : g_failed)++; if (n >= 0) printf("  %s %s (%.4g)\n", ok ? "ok  " : "FAIL", what, n); else printf("  %s %s\n", ok ? "ok  " : "FAIL", what); fflush(stdout); }
-void Within(int ms, int most, const char* what) { Check(ms >= 0 && ms <= most, what, ms < 0 ? 99999 : ms); }
+void Within(int ms, int most, const char* what) { static const int times = [] { wchar_t v[8]; return GetEnvironmentVariable(L"BACKDROP_TEST_SLOWER", v, 8) ? _wtoi(v) : 1; }(); Check(ms >= 0 && ms <= most * times, what, ms < 0 ? 99999 : ms); }          // times: for a run that is kept to the slow cores
 
 HWND Ctl() { return FindWindow(kName, nullptr); }
 LONGLONG Ask(Q q, int screen = 0) { DWORD_PTR r = 0; HWND h = Ctl(); if (!h || !SendMessageTimeout(h, WM_ASK, q, screen, SMTO_NORMAL, 2000, &r)) return -1; return (LONGLONG)r; }
@@ -67,7 +68,7 @@ bool Is(int state, int s = 0) { return Ask(STATE, s) == state && Ask(NEXT, s) ==
 bool Shows(const char* id) { return Has("\"now\":{\"id\":\"" + std::string(id) + "\"") && Is(PLAYING); }
 
 void Begin(const std::wstring& words) {                                            // a fresh controller with no memory of earlier tests
-  DeleteFile((g_data + L"\\state.txt").c_str()); DeleteFile((g_data + L"\\order.txt").c_str()); if (!g_desk) Open(); g_ctl = Launch(g_exe + L"Backdrop.exe", words); Until([] { return Ctl() != nullptr; }, 3000);
+  DeleteFile((g_data + L"\\state.txt").c_str()); DeleteFile((g_data + L"\\order.txt").c_str()); DeleteFile((g_data + L"\\lists.txt").c_str()); if (!g_desk) Open(); g_ctl = Launch(g_exe + L"Backdrop.exe", words); Until([] { return Ctl() != nullptr; }, 3000);
 }
 void End() { if (g_ctl) { if (Ctl()) PostMessage(Ctl(), WM_CLOSE, 0, 0); if (Until([] { return WaitForSingleObject(g_ctl, 0) == WAIT_OBJECT_0; }, 4000) < 0) { Check(false, "the controller ends when asked"); TerminateProcess(g_ctl, 1); } CloseHandle(g_ctl); g_ctl = nullptr; } if (g_desk) { DestroyWindow(g_desk); g_desk = nullptr; } Pump(); }
 int Playing(int most = 5000) { return Until([] { return Is(PLAYING); }, most); }
@@ -154,6 +155,32 @@ void Pictures() {                                                               
   Begin(Paper(L"p", f)); Within(Until([] { return Ask(STILL) == 1 && Players() == 0; }, 6000), 4000, "a picture: no process left after ms"); Pic p = Shot(); Check(abs(at(p, 100, 250, 2) - 200) < 4 && abs(at(p, 700, 250, 0) - 120) < 4, "and it is on the desktop, red", at(p, 100, 250, 2)); Rest(3000); Check(Players() == 0, "nothing starts by itself");
   Say(L"set flip 1"); Until([] { return Ask(STILL) == 0; }, 3000); Within(Until([] { return Ask(STILL) == 1 && Players() == 0; }, 6000), 4500, "flipped: drawn again and at rest, ms"); p = Shot(); Check(abs(at(p, 700, 250, 2) - 200) < 4, "the other way round, red", at(p, 700, 250, 2)); Say(Paper(L"1", g_a)); Check(Until([] { return Shows("1"); }, 5000) >= 0 && !Ask(STILL), "a video after it"); Say(L"prev"); Check(Until([] { return Ask(STILL) == 1 && Players() == 0; }, 6000) >= 0, "and back"); DeleteFile(f.c_str());
 }
+std::string NowId() { std::string s = All(), k = "\"now\":{\"id\":\""; size_t a = s.find(k); return a == std::string::npos ? "" : s.substr(a + k.size(), s.find('"', a + k.size()) - a - k.size()); }
+std::map<char, std::wstring> g_f;
+void Lists(int minute) { SetEnvironmentVariable(L"BACKDROP_MINUTE_MS", std::to_wstring(minute).c_str()); SetEnvironmentVariable(L"BACKDROP_TEST_SIGNIN", L"1"); for (char c : {'1', '2', '3', '4'}) { g_f[c] = g_data + L"\\list" + (wchar_t)c + L".mp4"; CopyFile((c % 2 ? g_a : g_b).c_str(), g_f[c].c_str(), FALSE); } g_f['5'] = g_bad; }
+void NoLists() { End(); SetEnvironmentVariable(L"BACKDROP_MINUTE_MS", nullptr); SetEnvironmentVariable(L"BACKDROP_TEST_SIGNIN", nullptr); }
+std::wstring ListRows(const char* id, const char* items, int every, bool mix, int from = -1, int until = -1) { std::wstring s = L"list\t" + Widen(id) + L"\tList " + Widen(id) + L"\t" + std::to_wstring(every) + (mix ? L"\t1\t" : L"\t0\t") + std::to_wstring(from) + L"\t" + std::to_wstring(until) + L"\n"; for (const char* c = items; *c; c++) s += std::wstring(L"item\t") + (wchar_t)*c + L"\t" + g_f[*c] + L"\tTitle\n"; return s; }
+bool InList(const char* id) { return Has("\"list\":\"" + std::string(id) + "\",\"due\""); }
+int UntilId(const char* id, int most) { return Until([&] { return NowId() == id; }, most); }
+void Listing() {                                                                   // playlists: a minute lasts 1.6 seconds here
+  Lists(1600);
+  Begin(L"start"); Say(L"lists\n" + ListRows("p", "1234", 1, false)); Say(L"playlist\tp"); Check(Until([] { return Shows("1"); }, 5000) >= 0 && InList("p"), "a playlist starts with its first one"); int a = UntilId("2", 3000), b = UntilId("3", 3000), c = UntilId("4", 3000), d = UntilId("1", 3000); Check(a >= 0 && b > 900 && b < 2700 && c > 900 && c < 2700 && d > 900 && d < 2700, "and changes by itself, in order and round again, ms each", c);
+  Until([] { return Is(PLAYING); }, 3000); Say(L"next"); Check(NowId() == "2" && InList("p"), "next goes on in the playlist"); Until([] { return Shows("2"); }, 3000); Say(L"lists\n" + ListRows("p", "1234", 1440, false)); Say(L"prev"); Check(NowId() == "1" && InList("p"), "previous goes back, playlist included"); Until([] { return Shows("1"); }, 3000);
+  Say(L"lists\n" + ListRows("p", "1234", 1, false)); Say(L"pause"); Rest(2100); Check(NowId() == "1", "paused: it stays"); Say(L"resume"); Rest(900); Check(NowId() == "1", "and doesn't vanish the moment it moves again"); Check(UntilId("2", 2500) >= 0, "but later it goes on"); Say(L"lists\n" + ListRows("p", "1234", 3, false)); Until([] { return Shows("2"); }, 3000);
+  HWND w = Cover(0, 0, 800, 500); Until([] { return Is(PAUSED); }, 2000); LONGLONG looks = Ask(LOOKS) - Ask(EVENTS); Rest(4900); looks = Ask(LOOKS) - Ask(EVENTS) - looks; Check(NowId() == "2", "covered: nothing changes"); Check(looks < 3, "and it doesn't wake up by itself, looks", (double)looks); DestroyWindow(w); Within(Until([] { return NowId() == "3"; }, 3000), 600, "seen again: the next one comes at once, ms"); Until([] { return Shows("3"); }, 3000);
+  Say(Paper(L"1", g_f['1'])); Check(InList(""), "chosen by hand: the playlist is over"); Until([] { return Shows("1"); }, 3000); Rest(2500); Check(NowId() == "1", "and stays over"); Say(L"prev"); Check(NowId() == "3" && InList("p"), "previous brings the playlist back"); Until([] { return Shows("3"); }, 3000);
+  Say(L"lists\n" + ListRows("p", "124", 1440, false)); Check(NowId() == "3" && InList("p"), "taken out while it is on: it stays"); Say(L"next"); Check(NowId() == "4", "and next goes on after its old place"); Say(L"lists"); Check(NowId() == "4" && InList(""), "playlist deleted: the wallpaper stays");
+  NoLists();
+}
+void Hours() {                                                                     // shuffling, broken ones, hours of the day, signing in
+  Lists(1600); Begin(L"start");
+  Say(L"lists\n" + ListRows("m", "1234", 0, true)); Say(L"playlist\tm"); std::string seq = NowId(); for (int i = 0; i < 15; i++) { Say(L"next"); seq += NowId(); } bool all = seq.size() == 16, twice = false; for (size_t i = 0; i + 4 <= seq.size(); i += 4) { std::string r = seq.substr(i, 4); std::sort(r.begin(), r.end()); all &= r == "1234"; } for (size_t i = 1; i < seq.size(); i++) twice |= seq[i] == seq[i - 1]; Check(all && !twice, "shuffled: everything once before anything again, never the same twice running"); if (!all || twice) printf("       %s\n", seq.c_str());
+  Say(Paper(L"9", g_a)); Until([] { return Shows("9"); }, 4000); Say(L"lists\n" + ListRows("p", "152", 1, false)); int fails = 0; Say(L"playlist\tp"); Until([] { return Shows("1"); }, 4000); fails = UntilId("2", 6000); Check(fails >= 0 && Has("\"fails\":1,"), "one that can't be played is passed, and said once");
+  Say(L"hour 12"); Say(Paper(L"9", g_a)); Until([] { return Shows("9"); }, 4000); Say(L"lists\n" + ListRows("n", "12", 1440, false, 19, 7) + ListRows("d", "34", 1440, false, 7, 9)); Rest(200); Check(NowId() == "9", "outside its hours it waits"); Say(L"hour 19"); Check(NowId() == "1" && InList("n"), "its hours begin: it takes over"); Until([] { return Shows("1"); }, 4000);
+  Say(L"hour 7"); Check(NowId() == "3" && InList("d"), "the one that follows takes over from it"); Until([] { return Shows("3"); }, 4000); Say(L"hour 9"); Check(NowId() == "9" && InList(""), "after them, what was on before comes back"); Until([] { return Shows("9"); }, 4000); Say(L"hour 23"); Check(NowId() == "2", "at night it goes on with its next one"); Until([] { return Shows("2"); }, 4000); Say(Paper(L"4", g_f['4'])); Until([] { return Shows("4"); }, 4000); Say(L"hour 10"); Check(NowId() == "4", "something chosen by hand meanwhile stays");
+  Say(L"lists\n" + ListRows("s", "123", -1, false)); Say(L"playlist\ts"); Until([] { return Shows("1"); }, 4000); auto again = [] { End(); Open(); g_ctl = Launch(g_exe + L"Backdrop.exe", L"start"); Until([] { return Ctl() != nullptr; }, 3000); Rest(300); }; again(); Check(NowId() == "1" && InList("s"), "started again in the same Windows session: the same one, still in its playlist"); SetEnvironmentVariable(L"BACKDROP_TEST_SIGNIN", L"2"); again(); Check(NowId() == "2" && InList("s"), "signed in again: the next one");
+  NoLists();
+}
 void Ruling() {                                                                    // app rules, battery, keep or pause while another app is used
   wchar_t me[MAX_PATH]; GetModuleFileName(nullptr, me, MAX_PATH); std::wstring exe = me; exe = exe.substr(exe.rfind(L'\\') + 1); Begin(Paper(L"1", g_a)); Playing(); for (auto& c : exe) c = (wchar_t)towupper(c); Say(L"rules\n" + exe + L"\tTest program\topen\tstop"); Rest(300); Check(Is(PLAYING), "a rule for a program that isn't open: playing");
   HWND w = Cover(0, 0, 100, 100); Within(Until([] { return Is(PAUSED); }, 7000), 6000, "it opens: stopped after ms"); Check(Has("\"why\":\"rule\",\"rule\":\"Test program\""), "and the window can say why"); DestroyWindow(w); Within(Until([] { return Is(PLAYING); }, 7000), 6000, "it closes: playing after ms"); Say(L"rules"); Check(Has("\"rules\":[]"), "the rule is gone");
@@ -181,7 +208,11 @@ int wmain(int argc, wchar_t** argv) {
   SetEnvironmentVariable(L"BACKDROP_TEST_DESKTOP", kDesk); SetEnvironmentVariable(L"BACKDROP_NAME", kName); SetEnvironmentVariable(L"BACKDROP_DATA", g_data.c_str()); SetEnvironmentVariable(L"BACKDROP_PARK_MS", L"1500"); SetEnvironmentVariable(L"BACKDROP_COPY_MS", L"0");
   g_job = CreateJobObject(nullptr, nullptr); JOBOBJECT_EXTENDED_LIMIT_INFORMATION j{}; j.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; SetInformationJobObject(g_job, JobObjectExtendedLimitInformation, &j, sizeof j);
   WNDCLASS wc{}; wc.lpfnWndProc = DefWindowProc; wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH); for (const wchar_t* c : {kDesk, L"BackdropTestCover"}) { wc.lpszClassName = c; RegisterClass(&wc); } wc.lpfnWndProc = Listen; wc.lpszClassName = L"BackdropTestListener"; RegisterClass(&wc); g_listener = CreateWindowEx(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
-  const std::pair<const char*, void (*)()> all[] = {{"plays", Plays}, {"covering", Covering}, {"parking", Parking}, {"switching", Switching}, {"failing", Failing}, {"hanging", Hanging}, {"crashing", Crashing}, {"explorer", Explorer}, {"locking", Locking}, {"two screens", TwoScreens}, {"ending", Ending}, {"sounding", Sounding}, {"copying", Copying}, {"choosing", Choosing}, {"pictures", Pictures}, {"ruling", Ruling}, {"lasting", Lasting}, {"colours", Colours}};
+  if (!GetShellWindow()) std::thread([] {                                          // on a second, invisible desktop there is no taskbar, and without one Windows tells nobody about windows: this stands in for it
+    auto taskman = (BOOL(WINAPI*)(HWND))GetProcAddress(GetModuleHandle(L"user32.dll"), "SetTaskmanWindow"); HWND t = CreateWindowEx(0, L"BackdropTestCover", L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr); auto who = (HWND(WINAPI*)())GetProcAddress(GetModuleHandle(L"user32.dll"), "GetTaskmanWindow"); SetTimer(t, 1, 100, nullptr);
+    MSG m; while (taskman && who && GetMessage(&m, nullptr, 0, 0) > 0) { if (m.message == WM_TIMER && !who()) taskman(t); DispatchMessage(&m); }          // one for the whole desktop: when the run that has it ends, the next one takes over
+  }).detach();
+  const std::pair<const char*, void (*)()> all[] = {{"plays", Plays}, {"covering", Covering}, {"parking", Parking}, {"switching", Switching}, {"failing", Failing}, {"hanging", Hanging}, {"crashing", Crashing}, {"explorer", Explorer}, {"locking", Locking}, {"two screens", TwoScreens}, {"ending", Ending}, {"sounding", Sounding}, {"copying", Copying}, {"choosing", Choosing}, {"pictures", Pictures}, {"listing", Listing}, {"hours", Hours}, {"ruling", Ruling}, {"lasting", Lasting}, {"colours", Colours}};
   for (auto& [name, run] : all) { if (only != ",all," && only.find("," + std::string(name) + ",") == std::string::npos) continue; ULONGLONG t = GetTickCount64(); printf("%s\n", name); run(); End(); printf("  %.1f s\n", (GetTickCount64() - t) / 1000.); }
   printf("%d passed, %d failed\n", g_passed, g_failed); return g_failed ? 1 : 0;
 }

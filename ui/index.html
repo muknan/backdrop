@@ -17,7 +17,7 @@
   <div id="mica" aria-hidden="true"></div>
   <header id="bar-top">
     <span class="brand"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="10" rx="2.2" class="m1"/><rect x="6" y="7.5" width="12.5" height="10" rx="2.2" class="m2"/></svg>Backdrop</span>
-    <nav id="tabs" aria-label="Main"><button data-view="library">Library</button></nav>
+    <nav id="tabs" aria-label="Main"><button data-view="library">Library</button><button data-view="playlists">Playlists</button></nav>
     <span class="wc"><button class="ib" id="gear" data-view="settings" aria-label="Settings" data-tip="Settings"><i class="ic">&#xE713;</i></button><button class="cap-btn" data-act="min" aria-label="Minimise"><i class="ic">&#xE921;</i></button><button class="cap-btn" id="max" data-act="max" aria-label="Maximise"><i class="ic">&#xE922;</i></button><button class="cap-btn x" data-act="close" aria-label="Close"><i class="ic">&#xE8BB;</i></button></span>
   </header>
   <div id="note" hidden></div>
@@ -26,7 +26,7 @@
   <div id="scrim" data-act="sx" hidden></div>
   <aside id="sheet" tabindex="-1" aria-label="Details" hidden></aside>
   <div id="toast" role="status" hidden></div>
-  <div id="drop" hidden><div><i class="ic">&#xE710;</i>Drop to add to your library</div></div>
+  <div id="drop" hidden><div><i class="ic">&#xE710;</i><span></span></div></div>
   <div id="modal" hidden></div>
 </section>
 <div id="pop" hidden></div>
@@ -35,6 +35,7 @@
 <script src="library.js"></script>
 <script src="browse.js"></script>
 <script src="details.js"></script>
+<script src="lists.js"></script>
 <script src="settings.js"></script>
 <script src="app.js"></script>
 </body>

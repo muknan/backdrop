@@ -1,8 +1,10 @@
 // The details Windows shows for all the programs; NAME and FILE are set by the file that includes this.
+// Not called .h: the resource compiler skips everything in those.
 #include <winver.h>
+#include "version.h"
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 0,3,0,0
-PRODUCTVERSION 0,3,0,0
+FILEVERSION VERSION_NUMBERS
+PRODUCTVERSION VERSION_NUMBERS
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -11,9 +13,9 @@ BEGIN
     BLOCK "040904b0"
     BEGIN
       VALUE "FileDescription", NAME
-      VALUE "FileVersion", "0.3.0"
+      VALUE "FileVersion", VERSION
       VALUE "ProductName", "Backdrop"
-      VALUE "ProductVersion", "0.3.0"
+      VALUE "ProductVersion", VERSION
       VALUE "OriginalFilename", FILE
     END
   END

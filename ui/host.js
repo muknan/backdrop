@@ -27,7 +27,7 @@ const ON = {
   init(d) { boot(d); },
   state(d) {
     if (d.n < sent) return; const was = C, s = C = d.s; Object.assign(s.set, held); if (d.n >= papersAt && !dirty.size) S.wp = Object.fromEntries(Object.entries(s.papers).map(([id, p]) => [id, unpair(p)]));
-    pull(); S.on = s.on; S.playing = !s.paused && !s.trouble; S.setting = s.busy ? s.now?.id ?? null : null; if (!S.setting) S.now = s.now?.id ?? null; if (s.now) known(s.now); begin(); if (!started) return;
+    pull(); S.on = s.on; S.list = plOf(s.list) ? s.list : ''; S.playing = !s.paused && !s.trouble; S.setting = s.busy ? s.now?.id ?? null : null; if (!S.setting) S.now = s.now?.id ?? null; if (s.now) known(s.now); begin(); if (!started) return;
     if (was && s.fails !== was.fails) cantPlay(s.failed, s.trouble); else if (was?.busy && !s.busy) settled();
     changed(was);
   },

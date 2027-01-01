@@ -3,6 +3,7 @@
 //
 // The page posts plain text, "number \n word \n rest"; it gets JSON back, always with "t" saying what it is.
 #include "common.h"
+#include "version.h"
 #include "webview2.h"
 #include <shellapi.h>
 #include <shlobj.h>
@@ -123,7 +124,7 @@ std::string Numbers(const std::vector<std::wstring>& pids) {                    
   char b[200]; sprintf_s(b, "{\"t\":\"numbers\",\"cpu\":%.2f,\"dec\":%.1f,\"mb\":%.0f}", c, dec, mem / 1048576.); return b;
 }
 std::string Report() {                                                             // for a problem report: nothing that says who he is
-  std::string o = "Backdrop 0.3.0\r\n"; auto rtl = (LONG(WINAPI*)(OSVERSIONINFOW*))GetProcAddress(GetModuleHandle(L"ntdll.dll"), "RtlGetVersion"); OSVERSIONINFOW v{sizeof v}; if (rtl) rtl(&v); o += "Windows " + std::to_string(v.dwMajorVersion) + "." + std::to_string(v.dwMinorVersion) + "." + std::to_string(v.dwBuildNumber) + "\r\nScreens " + Screens() + "\r\n";
+  std::string o = "Backdrop " VERSION "\r\n"; auto rtl = (LONG(WINAPI*)(OSVERSIONINFOW*))GetProcAddress(GetModuleHandle(L"ntdll.dll"), "RtlGetVersion"); OSVERSIONINFOW v{sizeof v}; if (rtl) rtl(&v); o += "Windows " + std::to_string(v.dwMajorVersion) + "." + std::to_string(v.dwMinorVersion) + "." + std::to_string(v.dwBuildNumber) + "\r\nScreens " + Screens() + "\r\n";
   ComPtr<IDXGIFactory1> f; if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&f)))) { ComPtr<IDXGIAdapter1> a; for (UINT i = 0; f->EnumAdapters1(i, a.ReleaseAndGetAddressOf()) == S_OK; i++) { DXGI_ADAPTER_DESC1 d; a->GetDesc1(&d); LARGE_INTEGER drv{}; a->CheckInterfaceSupport(__uuidof(IDXGIDevice), &drv); o += "Graphics " + Narrow(d.Description) + ", driver " + std::to_string(HIWORD(drv.HighPart)) + "." + std::to_string(LOWORD(drv.HighPart)) + "." + std::to_string(HIWORD(drv.LowPart)) + "." + std::to_string(LOWORD(drv.LowPart)) + "\r\n"; } }
   std::string state = ReadAll(g_data + L"\\state.txt"); o += "\r\nSettings\r\n"; for (size_t a = 0; a < state.size();) { size_t b = state.find('\n', a); if (b == std::string::npos) b = state.size(); std::string l = state.substr(a, b - a); if (l.starts_with("set\t") || l.starts_with("rule\t") || l.starts_with("on\t")) o += l + "\r\n"; a = b + 1; }
   o += "\r\nLog\r\n" + ReadAll(g_data + L"\\log.txt"); std::string home = Narrow(Env(L"USERPROFILE", L"?")), user = Narrow(Env(L"USERNAME", L"?")); for (auto& [x, y] : {std::pair{home, std::string("(profile)")}, {user, std::string("(name)")}}) if (x.size() > 2) for (size_t p = 0; (p = o.find(x, p)) != std::string::npos; p += y.size()) o.replace(p, x.size(), y); return o;
@@ -137,8 +138,9 @@ void Maximise() { ShowWindow(g_me, IsZoomed(g_me) ? SW_RESTORE : SW_MAXIMIZE); }
 std::string List(const std::vector<std::wstring>& v) { std::string o; for (auto& f : v) o += (o.empty() ? "" : ",") + Quoted(f); return "[" + o + "]"; }
 
 void Init() {
-  if (g_reader.joinable()) g_reader.join(); std::string own = ReadAll(g_data + L"\\library.json");
-  std::string c = "{\"t\":\"init\",\"own\":" + (own.empty() ? "null" : Quoted(own)) + ",\"items\":" + g_library + ",\"cache\":" + Quoted(ReadAll(g_engine + L"\\bin\\workshopcache.json")) + ",\"config\":" + (own.empty() ? Quoted(ReadAll(g_engine + L"\\config.json")) : "\"\"") + ",\"engine\":" + (g_engine.empty() ? "false" : "true") + ",\"looks\":" + Looks() + ",\"screens\":" + Screens() + ",\"max\":" + (IsZoomed(g_me) ? "true" : "false") + ",\"version\":\"0.3.0\"}";
+  if (g_reader.joinable()) g_reader.join(); else g_library = Library();          // a second time: the page crashed and was loaded again
+  std::string own = ReadAll(g_data + L"\\library.json"); std::wstring lists = g_data + L"\\lists.txt"; bool made = Exists(lists);          // no playlists file yet: the page brings over the ones from Wallpaper Engine
+  std::string c = "{\"t\":\"init\",\"own\":" + (own.empty() ? "null" : Quoted(own)) + ",\"items\":" + g_library + ",\"cache\":" + Quoted(ReadAll(g_engine + L"\\bin\\workshopcache.json")) + ",\"lists\":" + (made ? Quoted(ReadAll(lists)) : "null") + ",\"config\":" + (own.empty() || !made ? Quoted(ReadAll(g_engine + L"\\config.json")) : "\"\"") + ",\"engine\":" + (g_engine.empty() ? "false" : "true") + ",\"looks\":" + Looks() + ",\"screens\":" + Screens() + ",\"max\":" + (IsZoomed(g_me) ? "true" : "false") + ",\"version\":\"" VERSION "\"}";
   g_library.clear(); Post(c); AskState();
 }
 void OnPage(const std::wstring& all, ICoreWebView2WebMessageReceivedEventArgs* args) {

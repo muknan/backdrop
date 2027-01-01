@@ -2,4 +2,4 @@
 IDI_BACKDROP ICON "backdrop.ico"
 #define NAME "Backdrop (lighter copies)"
 #define FILE "Backdrop Copier.exe"
-#include "version.rc.h"
+#include "version.inc"

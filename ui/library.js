@@ -1,7 +1,7 @@
 'use strict';
 /* What there is to choose from: Wallpaper Engine's videos on this PC (only ever read) and the files he adds himself. */
 const F = {}, META = {};                                            // by file: what Windows says about it, and what the video itself says
-let LIB = [], OWN = [], GHOST = null, LATER = { scene: 0, web: 0 }, SHOPS = {};
+let LIB = [], OWN = [], GHOST = null, LATER = { scene: 0, web: 0, ids: new Set() }, SHOPS = {};
 const GENRES = new Set('Abstract,Animal,Anime,Cartoon,CGI,Cyberpunk,Fantasy,Game,Girls,Guys,Landscape,Medieval,Memes,MMD,Music,Nature,Pixel art,Relaxing,Retro,Sci-Fi,Sports,Technology,Television,Vehicle,Unspecified'.split(','));
 const VIDEOS = /\.(mp4|m4v|mov|wmv|avi|mkv|webm)$/i, PICTURES = /\.(jpe?g|png|bmp|webp|jxr|tiff?)$/i;
 const parse = t => { try { return JSON.parse(t); } catch { return null; } };
@@ -9,9 +9,9 @@ const nameOf = f => f.slice(f.lastIndexOf('\\') + 1).replace(/\.[^.]+$/, '');
 const RES = /^(\d+ x \d+|Standard Definition|Ultrawide.*|Dual.*|Triple.*|Portrait.*|Other resolution|Dynamic resolution)$/;
 
 function build(items, cache) {
-  const c = parse(cache), more = new Map((c?.wallpapers ?? []).map(w => [String(w.workshopid), w])), later = { scene: 0, web: 0 }, out = [];
+  const c = parse(cache), more = new Map((c?.wallpapers ?? []).map(w => [String(w.workshopid), w])), later = { scene: 0, web: 0, ids: new Set() }, out = [];
   for (const it of items) {
-    const p = parse(it.p), kind = String(p?.type ?? '').toLowerCase(); if (!p || !/^\d+$/.test(it.id)) continue; if (kind in later) { later[kind]++; continue; } if (kind !== 'video' || typeof p.file !== 'string') continue;
+    const p = parse(it.p), kind = String(p?.type ?? '').toLowerCase(); if (!p || !/^\d+$/.test(it.id)) continue; if (kind === 'scene' || kind === 'web') { later[kind]++; later.ids.add(it.id); continue; } if (kind !== 'video' || typeof p.file !== 'string') continue;
     const file = p.file.replaceAll('/', '\\'); if (/(^|\\)\.\.(\\|$)|:|^\\/.test(file)) continue;                   // a wallpaper may only name a file in its own folder
     const m = more.get(it.id), tags = String(m?.tags ?? '').split(',').map(t => t.trim()).concat(p.tags ?? []);
     out.push({ id: it.id, title: String(p.title ?? m?.title ?? nameOf(file)), file: `${it.dir}\\${file}`, type: 'Video', steam: it.id, genre: tags.find(t => GENRES.has(t)) ?? '', res: tags.find(t => RES.test(t)) ?? '', rating: tags.find(t => /^(Everyone|Questionable|Mature)$/.test(t)) ?? String(p.contentrating ?? ''), added: +(m?.subscriptiondate || it.at), by: c?.users?.[m?.authorsteamid] ?? '' });
@@ -54,11 +54,12 @@ function added() {
   const { good, bad } = waiting; waiting = null; const have = f => all().find(w => w.file.toLowerCase() === f.toLowerCase()), fresh = good.filter(f => !have(f) && F[f]?.ok), old = good.filter(have).map(have);
   const now = fresh.map((f, i) => ({ id: 'f' + F[f].key, title: nameOf(f), file: f, type: PICTURES.test(f) ? 'Picture' : 'Video', genre: '', res: '', rating: '', added: Date.now() / 1000 + (fresh.length - i) / 1000, by: '' }));
   old.forEach(w => S.hidden.delete(w.id)); OWN = [...now, ...OWN]; if (S.firstrun) S.firstrun = false; store(); askStills();
-  const ids = new Set([...now, ...old].map(w => w.id)), rest = bad ? ` ${plural(bad, 'file')} can't be used.` : '';
+  const ids = new Set([...now, ...old].map(w => w.id)), rest = bad ? ` ${plural(bad, 'file')} can't be used.` : '', p = plOf(inPl()), fresher = () => { const c = $$('#page .card').filter(c => ids.has(c.dataset.id)); c.forEach(x => x.classList.add('fresh')); c[0]?.scrollIntoView({ block: 'nearest' }); return c[0]; };
+  if (p && ids.size) { const more = [...ids].filter(i => !p.items.includes(i)); closeModal(); setItems(p, [...p.items, ...more], more.length ? `Added ${plural(more.length, 'wallpaper')} to “${short(p.name)}”.${rest}` : ''); if (!more.length) toast(`${ids.size === 1 ? 'It is' : 'They are'} already in “${short(p.name)}”.${rest}`); return void fresher(); }          // dropped on a playlist's page
   if (!now.length) toast(old.length ? (old.length === 1 ? `“${short(old[0].title)}” is already in your library.` : 'Those are already in your library.') + rest : `${good.length === 1 ? 'That file' : 'Those files'} couldn't be read.`, null, 6000, true); else if (rest) toast(`Added ${plural(now.length, 'file')}.${rest}`);
-  S.q = ''; S.favOnly = false; S.lf = F0(); if (ids.size) { closeModal(); S.view = 'library'; render(); const c = $$('#page .card').filter(c => ids.has(c.dataset.id)); c.forEach(x => x.classList.add('fresh')); c[0]?.scrollIntoView({ block: 'nearest' }); $('.shot', c[0] ?? document)?.focus({ preventScroll: true }); }
+  S.q = ''; S.favOnly = false; S.lf = F0(); if (ids.size) { closeModal(); S.view = 'library'; render(); $('.shot', fresher() ?? document)?.focus({ preventScroll: true }); }
 }
-const redraw = () => { if (S.view === 'library') libGrid(true); if (S.view === 'settings') keepY(settings); };
+const redraw = () => { syncLists(); if (S.view === 'library') libGrid(true); if (S.view === 'playlists') again(true); if (S.view === 'settings') keepY(settings); };
 function hide(id) { S.hidden.add(id); store(); say('do', `forget\t${id}`); if (sheetId === id) closeSheet(); redraw(); toast('Hidden from your library.', { label: 'Undo', fn: () => { S.hidden.delete(id); store(); redraw(); } }); }
 function drop(id) {                                                 // one of his own files, or a copy he made: the file itself stays where it is
   const w = get(id), at = OWN.indexOf(w), heart = S.favs.has(id), was = S.wp[id]; if (S.on && (S.now === id || S.setting === id)) return toast('It is on your desktop. Set another wallpaper first.', null, 5000, true);

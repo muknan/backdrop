@@ -2,4 +2,4 @@
 IDI_BACKDROP ICON "backdrop.ico"
 #define NAME "Backdrop"
 #define FILE "Backdrop.exe"
-#include "version.rc.h"
+#include "version.inc"
