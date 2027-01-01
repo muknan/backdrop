@@ -225,4 +225,4 @@ img:not([src]) { visibility: hidden; } .wallx img:not([src]) { visibility: visib
 .sr .warnt { color: var(--warn); }
 .np:disabled { opacity: 1; }
 body:not(.ready) :is(#now, #tabs, #gear) { visibility: hidden; } body.ready :is(#page, #now, #tabs, #gear) { animation: fade .18s; }          /* all of it comes together */
-.wide1 { display: inline-grid; justify-items: start; } .wide1 > * { grid-area: 1 / 1; } .wide1 > i { visibility: hidden; height: 0; overflow: hidden; font-style: normal; }
+.wide1 { display: inline-grid; justify-items: start; } .wide1 > * { grid-area: 1 / 1; } .wide1 > i { visibility: hidden; height: 0; overflow: hidden; font-style: normal; } .mid { justify-items: center; } .mid > * { display: inline-flex; align-items: center; gap: 8px; }

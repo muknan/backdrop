@@ -12,7 +12,7 @@ const fcount = f => (f.type !== 'Any') + !!f.min + !!f.genre;
 const fwords = f => [f.type !== 'Any' && { Video: 'Videos', Scene: 'Scenes', Web: 'Web', Picture: 'Pictures' }[f.type], f.genre, f.min && `${MINS[f.min]} and up`].filter(Boolean).join(', ');
 const cur = () => S.view === 'discover' ? S.df : S.lf;
 const flabel = f => fcount(f) ? `Filters, ${fcount(f)} on` : 'Filters';
-const filterBtn = f => `<button class="btn" data-act="filter" aria-haspopup="dialog">${ic(I.filter)}<span id="fl">${flabel(f)}</span></button>`;
+const filterBtn = f => `<button class="btn" data-act="filter" aria-haspopup="dialog"><span class="wide1 mid"><span>${ic(I.filter)}<span id="fl">${flabel(f)}</span></span><i aria-hidden="true">${ic(I.filter)}Filters, 3 on</i></span></button>`;
 const mainScreen = () => S.screens.find(s => s.main) ?? S.screens[0] ?? { w: 1920, h: 1080 };
 const sharpMin = () => { const s = mainScreen(), n = Math.min(s.w, s.h); return [1080, 1440, 2160].find(m => m >= n * .9) ?? 2160; };
 const sharp = () => { const s = mainScreen(), k = sharpMin(); return `${MINS[k]}${k < 2160 ? ' and up' : ''} looks sharp on your ${s.w} × ${s.h} screen.`; };
