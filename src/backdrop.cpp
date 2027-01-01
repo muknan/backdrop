@@ -35,7 +35,7 @@ struct Paper { std::wstring id, title, file, list; };                           
 using Settings = std::map<std::string, std::string>;
 struct Rule { std::wstring exe, name; bool front = false, mute = false; std::wstring list; };          // while this program is open (or in front): stop, only be quiet, or play that playlist
 
-HWND g_me, g_window; HINSTANCE g_inst; HANDLE g_job; UINT g_shellHook, g_taskbarCreated; NOTIFYICONDATA g_tray{}; bool g_told = false;
+HWND g_me, g_window, g_panel; HINSTANCE g_inst; HANDLE g_job; UINT g_shellHook, g_taskbarCreated; NOTIFYICONDATA g_tray{}; bool g_told = false;
 std::wstring g_dir; Paper g_now; std::vector<Paper> g_past;                         // what plays, and what this desktop showed before
 Settings g_set; std::map<std::string, Settings> g_papers; std::map<std::string, int> g_used; std::vector<Rule> g_rules;
 bool g_on = true, g_userPaused = false, g_locked = false, g_dark = false, g_saver = false, g_battery = false, g_away = false, g_asleep = false, g_otherApp = false, g_mute = false, g_game = false; std::wstring g_stopFor, g_listFor;
@@ -486,13 +486,14 @@ void SetStart(bool on) {
 bool OtherEngine() { HWND d = Desk(); for (HWND h = d ? GetWindow(d, GW_CHILD) : nullptr; h; h = GetWindow(h, GW_HWNDNEXT)) { wchar_t c[64]; if (GetClassName(h, c, 64) && !wcsncmp(c, L"WPE", 3)) return true; } return false; }        // its window has another name for each kind of wallpaper
 void OpenWindow() {
   if (g_window && IsWindow(g_window)) { DWORD pid; GetWindowThreadProcessId(g_window, &pid); AllowSetForegroundWindow(pid); PostMessage(g_window, WM_BD_SHOW, 0, 0); return; }
-  wchar_t exe[MAX_PATH * 2]; GetModuleFileName(nullptr, exe, _countof(exe)); std::wstring f = exe; f = f.substr(0, f.rfind(L'\\') + 1) + L"Backdrop Window.exe"; std::wstring a = L"\"" + f + L"\""; STARTUPINFO si{sizeof si}; PROCESS_INFORMATION pi{};
+  std::wstring f = Ours(L"Backdrop Window.exe"), a = L"\"" + f + L"\""; STARTUPINFO si{sizeof si}; PROCESS_INFORMATION pi{};
   if (!CreateProcess(f.c_str(), a.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {                                   // someone is waiting for a window: say why none comes
     DWORD err = GetLastError(); Log(L"the window could not start (%lu)", err); static std::atomic<bool> saying{false}; if (saying.exchange(true)) return;
     std::thread([err] { MessageBox(nullptr, err == ERROR_FILE_NOT_FOUND ? L"The file \"Backdrop Window.exe\" is missing. It belongs in the same folder as Backdrop.exe.\n\nYour wallpaper isn't affected." : L"Windows couldn't open Backdrop's window. Try again in a moment.\n\nYour wallpaper isn't affected.", L"Backdrop", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND); saying = false; }).detach(); return;
   } AllowSetForegroundWindow(pi.dwProcessId); CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
 }
-void Changed() { if (g_window && !g_told) { g_told = true; if (!PostMessage(g_window, WM_BD_CHANGED, 0, 0)) { g_window = nullptr; g_told = false; } } }          // the window asks for the rest when it has time
+bool g_panelTold = false;
+void Changed() { if (g_panel && !g_panelTold) { g_panelTold = true; if (!PostMessage(g_panel, WM_BD_CHANGED, 0, 0)) { g_panel = nullptr; g_panelTold = false; } } if (g_window && !g_told) { g_told = true; if (!PostMessage(g_window, WM_BD_CHANGED, 0, 0)) { g_window = nullptr; g_told = false; } } }          // the window asks for the rest when it has time
 void Tray() {
   Changed(); if (!g_tray.cbSize) return; std::wstring t = !g_on ? L"Backdrop is off" : !g_trouble.empty() ? L"Backdrop: " + g_trouble : (g_now.file.empty() ? L"No wallpaper chosen" : g_now.title) + (ListOf(g_now.list) ? L"\n" + ListOf(g_now.list)->name + L" playlist" : L"") + (g_userPaused ? L"\nPaused" : Saving() ? L"\nPaused to save the battery" : L"");
   if (t.size() > 120) t = t.substr(0, 119) + L"…"; if (t == g_tray.szTip) return; wcscpy_s(g_tray.szTip, t.c_str()); g_tray.uFlags = NIF_TIP | NIF_SHOWTIP; Shell_NotifyIcon(NIM_MODIFY, &g_tray);
@@ -509,6 +510,24 @@ void Menu(POINT at) {
   AppendMenu(m, MF_SEPARATOR, 0, nullptr); if (has) item(4, g_on ? L"Turn off" : L"Turn on"); item(5, L"Exit");
   SetForegroundWindow(g_me); UINT c = TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, at.x, at.y, g_me, nullptr); PostMessage(g_me, WM_NULL, 0, 0); DestroyMenu(m);
   if (c == 2) Toggle(); else if (c == 4) Turn(!g_on); else if (c == 5) DestroyWindow(g_me); else if (c == 6) OpenWindow(); else if (c == 7) Step(1); else if (c == 8) Back(); else if (c >= 100 && c - 100 < g_lists.size()) PlayList(g_lists[c - 100]);
+}
+/* ---------- the small panel: a click on the icon ---------- */
+ULONGLONG g_noPanel = 0; bool g_panelWas = false;                                  // a second click opens the window instead; a click while it is open only closes it
+void OpenPanel(POINT at, bool keys) {
+  if (GetTickCount64() - g_noPanel < 700) return; std::wstring f = Ours(L"Backdrop Panel.exe"), a = L"\"" + f + L"\" " + std::to_wstring(at.x) + L" " + std::to_wstring(at.y) + (keys ? L" keys" : L""); HANDLE p = Spawn(f, a, g_job);
+  if (!p) { Log(L"the panel could not start (%lu)", GetLastError()); return OpenWindow(); } AllowSetForegroundWindow(GetProcessId(p)); CloseHandle(p);
+}
+std::wstring Said() {                                                              // one line, in the same words as the bar in the window
+  if (g_now.file.empty()) return L"Choose one in your library"; if (!g_on) return L"Your normal desktop picture is showing"; if (!g_trouble.empty()) return L"It can't be played"; bool live = IsLive(g_now.file); if (live && g_copy.proc && g_copy.of.id == g_now.id) return L"Recording it, " + std::to_wstring(g_copy.pct) + L"%";
+  if (Starting()) return L"Setting…"; if (g_userPaused) return L"Paused"; if (Quiet()) return L"Stopped"; if (!g_stopFor.empty()) { std::wstring n = g_stopFor; for (auto& r : g_rules) if (!_wcsicmp(r.exe.c_str(), n.c_str()) && !r.name.empty()) { n = r.name; break; } return L"Stopped while " + n + L" is open"; }
+  if (Saving()) return L"Paused to save your battery"; if (std::all_of(g_screens.begin(), g_screens.end(), [](auto& s) { return s->covered; })) return L"Stopped while your desktop is covered"; if (g_otherApp) return L"Paused while you use another app";
+  if (List* l = ListOf(g_now.list)) { std::wstring s = (l->name.size() > 30 ? l->name.substr(0, 30) + L"…" : l->name) + L" playlist"; if (l->every == kSignIn) return s + L", changes when you sign in"; if (!l->every || !g_due || l->items.size() < 2) return s; if (l->every == kDaily) return s + L", next one tomorrow"; long long m = std::max(1ll, (g_due - Now() + 59999) / 60000); return s + L", next in " + (m < 60 ? std::to_wstring(m) + L" min" : std::to_wstring(m / 60) + L" h" + (m % 60 ? L" " + std::to_wstring(m % 60) + L" min" : L"")); }
+  if (live && g_light.empty()) return GetFileAttributes((Copies() + Hash(g_now.file) + L".none").c_str()) == INVALID_FILE_ATTRIBUTES ? L"Waiting to be recorded" : L"A still picture"; return IsPicture(g_now.file) ? L"A still picture" : L"Playing";
+}
+std::string PanelState() {                                                         // title, line under it, picture, colours, switches, light or dark
+  std::wstring pic; if (g_on && !g_now.file.empty()) { ULONGLONG at = 0; WIN32_FIND_DATA d; HANDLE h = FindFirstFile((g_dir + L"\\Pictures\\" + Hash(g_now.file) + L"-*.jpg").c_str(), &d); if (h != INVALID_HANDLE_VALUE) { do { ULONGLONG t = ((ULONGLONG)d.ftLastWriteTime.dwHighDateTime << 32) + d.ftLastWriteTime.dwLowDateTime; if (t >= at) { at = t; pic = g_dir + L"\\Pictures\\" + d.cFileName; } } while (FindNextFile(h, &d)); FindClose(h); } if (pic.empty() && IsPicture(g_now.file)) pic = g_now.file; }
+  Settings s = Dressed(false); bool has = !g_now.file.empty(), run = has && g_on && !g_userPaused && g_trouble.empty(), step = ListOf(g_now.list) || GetFileAttributes((g_dir + L"\\order.txt").c_str()) != INVALID_FILE_ATTRIBUTES; auto b = [](bool v) { return v ? "1 " : "0 "; };
+  return Narrow(!has ? L"No wallpaper yet" : g_on ? g_now.title : L"Backdrop is off") + "\n" + Narrow(Said()) + "\n" + Narrow(pic) + "\n" + s["look"] + "\n" + b(g_on) + b(run) + b(has) + b(step) + b(IsPicture(g_now.file)) + b(s["flip"] == "1") + s["zoom"] + " " + s["x"] + " " + s["y"] + " " + s["fit"] + "\n" + Get("theme");
 }
 std::string State() {                                                              // everything the window shows, as JSON
   auto b = [](bool v) { return v ? "true" : "false"; }; auto paper = [](const Paper& p) { return "{\"id\":" + Quoted(p.id) + ",\"title\":" + Quoted(p.title) + ",\"file\":" + Quoted(p.file) + "}"; }; auto map = [](const Settings& s) { std::string o; for (auto& [k, v] : s) o += (o.empty() ? "" : ",") + Quoted(k) + ":" + Quoted(v); return "{" + o + "}"; };
@@ -546,10 +565,11 @@ void Order(const std::wstring& text) {
   else if (w == "clear") { DropCopy(); std::wstring was = g_light; bool live = IsLive(g_now.file); g_light.clear(); for (auto& f : AllCopies()) if (!live || Copies() + f.name != was) DeleteFile((Copies() + f.name).c_str()); g_light = was; Fresh(); g_copyFails.clear(); if (g_light.empty()) g_copyFails[g_now.file] = 9; Settle(); }      // the one on the desktop carries on from its original, and gets a new copy the next time it is chosen
   else if (w == "keys" && c.size() > 1) Keys(c[1] == "on");
   else {
-    size_t a = head.find(' '); std::string v = head.substr(0, a), r = a == std::string::npos ? "" : head.substr(a + 1); if (v != "tell") Log(L"asked: %s", Widen(v).c_str());
+    size_t a = head.find(' '); std::string v = head.substr(0, a), r = a == std::string::npos ? "" : head.substr(a + 1); if (v != "tell" && v != "panel") Log(L"asked: %s", Widen(v).c_str());
     if (v == "open" || v.empty()) OpenWindow(); else if (v == "play" && !r.empty()) { std::wstring f = Widen(r); size_t s = f.rfind(L'\\') + 1; Play({L"f" + Hash(f), f.substr(s, f.rfind(L'.') - s), f}); } else if (v == "pause") Hold(true); else if (v == "resume") Hold(false); else if (v == "toggle") Toggle();
     else if (v == "playlist") { std::wstring name = Widen(r); for (auto& l : g_lists) if (!_wcsicmp(l.name.c_str(), name.c_str())) { PlayList(l); break; } } else if (v == "hour" && !kDesk.empty()) { g_testHour = atoi(r.c_str()); Round(); } else if (v == "stir" && !kDesk.empty()) g_icons.stir = true;
     else if (v == "next") Step(1); else if (v == "prev") Back(); else if (v == "off") Turn(false); else if (v == "on") Turn(true); else if (v == "exit") DestroyWindow(g_me); else if (v == "set") { size_t b = r.find(' '); Set(r.substr(0, b), b == std::string::npos ? "" : r.substr(b + 1)); }
+    else if (v == "panel") { HWND p = (HWND)_strtoui64(r.c_str(), nullptr, 10); if (!p) { if (!kDesk.empty()) OpenPanel({}, r == "keys"); return; } g_panel = p; g_panelTold = false; std::string s = PanelState(); COPYDATASTRUCT d{0x4246, (DWORD)s.size(), s.data()}; DWORD_PTR x; SendMessageTimeout(p, WM_COPYDATA, (WPARAM)g_me, (LPARAM)&d, SMTO_ABORTIFHUNG, 1000, &x); return; }
     else if (v == "tell") { g_window = (HWND)_strtoui64(r.c_str(), nullptr, 10); g_told = false; std::string s = State(); COPYDATASTRUCT d{0x4245, (DWORD)s.size(), s.data()}; DWORD_PTR x; SendMessageTimeout(g_window, WM_COPYDATA, (WPARAM)g_me, (LPARAM)&d, SMTO_ABORTIFHUNG, 1000, &x); return; }        // it is waiting for exactly this
   }
   if (w != "order" && w != "papers") Changed();                                    // those two only ever come from the window itself
@@ -568,7 +588,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case T_RETRY: KillTimer(h, T_RETRY); if (!Desk()) SetTimer(h, T_DESK, 500, nullptr); else Settle(); break;
         case T_DESK: if (Desk()) { KillTimer(h, T_DESK); Screens(); Look(); Settle(); } break; } return 0;
     case WM_COPYDATA: { auto c = (COPYDATASTRUCT*)l; if (c->dwData != 0x4244 || !c->cbData || c->cbData > 8 << 20 || c->cbData % 2) return FALSE; std::wstring s((wchar_t*)c->lpData, c->cbData / 2); while (!s.empty() && !s.back()) s.pop_back(); Order(s); return TRUE; }
-    case WM_TRAY: if (LOWORD(l) == WM_CONTEXTMENU) Menu({(short)LOWORD(w), (short)HIWORD(w)}); else if (LOWORD(l) == NIN_SELECT || LOWORD(l) == NIN_KEYSELECT) OpenWindow(); return 0;
+    case WM_TRAY: if (LOWORD(l) == WM_CONTEXTMENU) Menu({(short)LOWORD(w), (short)HIWORD(w)}); else if (LOWORD(l) == WM_LBUTTONDOWN) g_panelWas = g_panel && IsWindow(g_panel); else if (LOWORD(l) == WM_LBUTTONDBLCLK) { g_noPanel = GetTickCount64(); if (g_panel) PostMessage(g_panel, WM_CLOSE, 0, 0); OpenWindow(); }
+      else if (LOWORD(l) == NIN_SELECT || LOWORD(l) == NIN_KEYSELECT) { if (std::exchange(g_panelWas, false)) PostMessage(g_panel, WM_CLOSE, 0, 0); else OpenPanel({(short)LOWORD(w), (short)HIWORD(w)}, LOWORD(l) == NIN_KEYSELECT); } return 0;
     case WM_ASK: { if ((size_t)l >= g_screens.size()) return -1; Screen& s = *g_screens[l]; switch (w) { case 0: return s.now && !s.now->quitting ? s.now->paused ? 2 : 1 : 0; case 1: return s.covered; case 2: return s.now ? GetProcessId(s.now->proc) : 0; case 3: return s.still != nullptr; case 4: return (LRESULT)s.at; case 5: return s.next != nullptr; case 6: return (LRESULT)s.leaving.size(); case 7: return !g_trouble.empty(); case 8: return (LRESULT)g_events; case 9: return (LRESULT)g_looks; case 10: return s.next ? GetProcessId(s.next->proc) : 0; case 11: { DWORD n = 0; GetProcessHandleCount(GetCurrentProcess(), &n); return n + GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) + GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS); } case 12: return s.now && s.now->file != s.now->of.file; case 13: return g_copy.proc ? 1 : 0; } return 0; }
     case WM_WTSSESSION_CHANGE:
       if (w == WTS_SESSION_LOCK) g_locked = true; else if (w == WTS_SESSION_UNLOCK || w == WTS_SESSION_LOGON) g_locked = false; else if (w == WTS_REMOTE_CONNECT || w == WTS_CONSOLE_DISCONNECT) g_away = true; else if (w == WTS_CONSOLE_CONNECT || w == WTS_REMOTE_DISCONNECT) g_away = false; else return 0;

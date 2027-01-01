@@ -34,7 +34,7 @@ std::string PaintNote() { return g_paint.what.empty() ? "" : "painted\t" + g_pai
 void PaintWas(const std::string& what, const std::string& key) { g_paint.what = what; g_paint.key = key; }
 std::string PaintWanted() { static const bool real = kDesk.empty() || !Env(L"BACKDROP_TEST_PAINT", L"").empty(); std::string s; if (real && g_on && !g_now.file.empty()) { if (Get("accent") == "1") s += 'c'; if (Get("lock") == "1") s += 'l'; } return s; }
 std::string PaintKey() { Settings d = Dressed(false); for (auto* k : {"vol", "quiet", "speed"}) d.erase(k); return Narrow(Hash(g_now.file + L"|" + Widen(Pairs(d)))); }
-std::wstring CopierExe() { wchar_t exe[MAX_PATH * 2]; GetModuleFileName(nullptr, exe, _countof(exe)); std::wstring f = exe; return f.substr(0, f.rfind(L'\\') + 1) + L"Backdrop Copier.exe"; }
+std::wstring CopierExe() { return Ours(L"Backdrop Copier.exe"); }
 void PaintSoon(UINT ms) { if (!PaintWanted().empty() || !g_paint.what.empty()) SetTimer(g_me, T_PAINT, ms, nullptr); }
 void Unpaint(std::string gone) {                                                   // not part of our group of programs: it must be able to finish when this one is ending
   std::string left; for (char c : g_paint.what) if (gone.find(c) == gone.npos) left += c; g_paint.what = left; if (left.empty()) g_paint.key.clear(); SaveSoon(); std::wstring f = CopierExe(); if (HANDLE p = Spawn(f, L"\"" + f + L"\" unpaint " + Widen(gone) + L" \"" + g_dir + L"\"", nullptr, nullptr, BELOW_NORMAL_PRIORITY_CLASS)) { if (g_paint.proc) CloseHandle(p); else { g_paint.proc = p; g_paint.asked.clear(); } }

@@ -1,5 +1,5 @@
-# Builds everything with the Visual Studio C++ build tools. Usage: ./build.ps1 [-Out folder] [-Only player,copier,backdrop,window,test]
-param([string]$Out = "$PSScriptRoot\out", [string[]]$Only = @('player', 'copier', 'backdrop', 'window', 'test'))
+# Builds everything with the Visual Studio C++ build tools. Usage: ./build.ps1 [-Out folder] [-Only player,copier,backdrop,panel,window,test]
+param([string]$Out = "$PSScriptRoot\out", [string[]]$Only = @('player', 'copier', 'backdrop', 'panel', 'window', 'test'))
 $ErrorActionPreference = 'Stop'; $Only = $Only | ForEach-Object { $_ -split ',' }
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (-not $vs) { throw 'The Visual Studio C++ build tools are not installed.' }
@@ -15,6 +15,7 @@ $parts = @{
   player   = @{ exe = 'Backdrop Player.exe'; libs = 'd3d11.lib', 'dxgi.lib', 'dxguid.lib', 'dcomp.lib', 'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'psapi.lib', 'runtimeobject.lib', 'windowscodecs.lib', '/SUBSYSTEM:WINDOWS' }
   copier   = @{ exe = 'Backdrop Copier.exe'; libs = 'd3d11.lib', 'dxgi.lib', 'dxguid.lib', 'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'windowscodecs.lib', 'runtimeobject.lib', 'advapi32.lib', 'shell32.lib', 'shcore.lib', 'shlwapi.lib', '/SUBSYSTEM:WINDOWS' }
   backdrop = @{ exe = 'Backdrop.exe'; libs = 'shell32.lib', 'comctl32.lib', 'dwmapi.lib', 'wtsapi32.lib', 'advapi32.lib', 'comdlg32.lib', 'secur32.lib', '/SUBSYSTEM:WINDOWS' }
+  panel    = @{ exe = 'Backdrop Panel.exe'; libs = 'd2d1.lib', 'dwrite.lib', 'windowscodecs.lib', 'dwmapi.lib', 'shell32.lib', 'advapi32.lib', '/SUBSYSTEM:WINDOWS' }
   window   = @{ exe = 'Backdrop Window.exe'; libs = 'shell32.lib', 'comctl32.lib', 'dwmapi.lib', 'advapi32.lib', 'dxgi.lib', 'dxguid.lib', 'pdh.lib', 'psapi.lib', 'version.lib', 'runtimeobject.lib', 'winhttp.lib', 'crypt32.lib', '/SUBSYSTEM:WINDOWS' }
   test     = @{ exe = 'enginetest.exe'; libs = 'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'psapi.lib', 'shell32.lib', '/SUBSYSTEM:CONSOLE' }
 }

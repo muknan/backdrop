@@ -61,6 +61,8 @@ inline void Unlink(const std::wstring& room) {
   do if ((d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (d.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) RemoveDirectory((room + L"\\" + d.cFileName).c_str()); while (FindNextFile(h, &d)); FindClose(h);
 }
 inline std::wstring Env(const wchar_t* n, const wchar_t* d) { wchar_t b[2048]; DWORD k = GetEnvironmentVariable(n, b, 2048); return k && k < 2048 ? b : d; }
+// One of our own programs: they are all in the same folder.
+inline std::wstring Ours(const wchar_t* name) { wchar_t exe[MAX_PATH * 2]; GetModuleFileName(nullptr, exe, _countof(exe)); std::wstring f = exe; return f.substr(0, f.rfind(L'\\') + 1) + name; }
 // A text as JSON writes it.
 inline std::string Quoted(std::string_view s) {
   std::string o = "\""; for (char c : s) { if (c == '"' || c == '\\') { o += '\\'; o += c; } else if ((unsigned char)c < 32) { char b[8]; sprintf_s(b, "\\u%04x", (unsigned char)c); o += b; } else o += c; } return o + "\"";

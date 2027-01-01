@@ -92,7 +92,7 @@ function paintNow() {
   const set = (el, t) => { if (el.textContent !== t) el.textContent = t; }; set($('.np b', n), !w ? 'No wallpaper yet' : S.on ? w.title : 'Backdrop is off'); set($('.st', n), statusText(w));
   $('.np', n).disabled = !w; $('[data-act=prev]', n).disabled = $('[data-act=next]', n).disabled = nothing(); $('#off').disabled = none; const p = $('.pp', n); p.disabled = none || (S.on && w?.type === 'Picture' && S.playing);
   const np = $('.np', n); if (l) np.dataset.tip = l.live ? `It moves once it's recorded, in about a minute` : `Making a lighter copy, ${l.pct}%`; else delete np.dataset.tip; $('.prog', n).hidden = !l; if (l) $('.prog i', n).style.width = l.pct + '%';
-  const run = S.on && S.playing, face = (b, i, t) => { if (b.dataset.f === i + t) return; b.dataset.f = i + t; b.innerHTML = ic(i); b.setAttribute('aria-label', t); b.dataset.tip = t; }; face(p, run ? I.pause : I.play, run ? 'Pause' : 'Play'); face($('#off'), I.power, S.on ? 'Turn off' : 'Turn on');
+  const run = !none && S.on && S.playing, face = (b, i, t) => { if (b.dataset.f === i + t) return; b.dataset.f = i + t; b.innerHTML = ic(i); b.setAttribute('aria-label', t); b.dataset.tip = t; }; face(p, run ? I.pause : I.play, run ? 'Pause' : 'Play'); face($('#off'), I.power, S.on ? 'Turn off' : 'Turn on');
   const s = $('[data-act=sound]', n), i = S.sound ? I.vol : I.mute; if (s.dataset.f !== i) { s.dataset.f = i; s.innerHTML = ic(i); } n.hidden = S.firstrun;
 }
 function note() {
