@@ -8,10 +8,13 @@ HWND IconLayer() {
   HWND v = FindWindowEx(FindWindow(kDesk.empty() ? L"Progman" : kDesk.c_str(), nullptr), nullptr, L"SHELLDLL_DefView", nullptr);
   if (!v && kDesk.empty()) EnumWindows([](HWND h, LPARAM l) -> BOOL { return !(*(HWND*)l = FindWindowEx(h, nullptr, L"SHELLDLL_DefView", nullptr)); }, (LPARAM)&v); return v;
 }
-bool NoIcons() { HWND v = IconLayer(), l = v ? FindWindowEx(v, nullptr, L"SysListView32", nullptr) : nullptr; return l && !(GetWindowLongPtr(l, GWL_STYLE) & WS_VISIBLE); }
+bool NoIcons() {                                                                   // Windows' own switch. Not whether they can be seen: other programs hide the list itself, and pressing the switch then would do the opposite
+  if (!kDesk.empty()) { HWND v = IconLayer(); return v && GetProp(v, L"HideIcons"); } DWORD off = 0, n = sizeof off; return !RegGetValue(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"HideIcons", RRF_RT_REG_DWORD, nullptr, &off, &n) && off;
+}
+bool Elsewhere() { HWND v = IconLayer(), l = v ? FindWindowEx(v, nullptr, L"SysListView32", nullptr) : nullptr; return l && !(GetWindowLongPtr(l, GWL_STYLE) & WS_VISIBLE) && !NoIcons(); }       // hidden, but not by Windows
 bool CanFade() { HWND v = IconLayer(); return v && GetWindowLongPtr(v, GWL_EXSTYLE) & WS_EX_LAYERED; }
 std::string IconsNow() { return NoIcons() ? "hide" : Get("icons") == "idle" && CanFade() ? "idle" : "show"; }
-void ShowIcons(bool on) { if (NoIcons() == on) if (HWND v = IconLayer()) { DWORD_PTR r; SendMessageTimeout(v, WM_COMMAND, 0x7402, 0, SMTO_ABORTIFHUNG, 1000, &r); } }        // what "Show desktop icons" in its menu sends
+void ShowIcons(bool on) { if (NoIcons() == on) if (HWND v = IconLayer()) { DWORD_PTR r; SendMessageTimeout(v, WM_COMMAND, 0x7402, 0, SMTO_ABORTIFHUNG, 1000, &r); for (int i = 0; i < 15 && NoIcons() == on; i++) Sleep(20); } }        // what "Show desktop icons" in its menu sends
 void Solid(int a) { if (HWND v = IconLayer()) SetLayeredWindowAttributes(v, 0, (BYTE)a, LWA_ALPHA); g_icons.solid = a; }
 void FadeIcons() {                                                                 // whenever something changed: should they be fading at all?
   bool on = g_on && Get("icons") == "idle" && !Quiet() && std::any_of(g_screens.begin(), g_screens.end(), [](auto& s) { return !s->covered; }) && !NoIcons() && CanFade(); if (on == g_icons.on) return; g_icons.on = on;

@@ -222,6 +222,6 @@ dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; margin: 0; }
 .cap-btn.hot { background: var(--layer2); }
 img:not([src]) { visibility: hidden; } .wallx img:not([src]) { visibility: visible; background: var(--ph); } .shot img, .np img { transition: opacity .25s; } .shot img.new { opacity: 0; }
 .tail { margin-top: 26px; font-size: 13px; color: var(--t3); display: grid; gap: 6px; } .tail p { margin: 0; }
-.sr small.warnt { color: var(--warn); }
+.sr .warnt { color: var(--warn); }
 .np:disabled { opacity: 1; }
 body:not(.ready) :is(#now, #tabs, #gear) { visibility: hidden; }
