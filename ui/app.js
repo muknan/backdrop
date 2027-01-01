@@ -3,18 +3,18 @@
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const ic = c => `<i class="ic" aria-hidden="true">&#x${c};</i>`;
-const I = { play: 'F5B0', pause: 'F8AE', prev: 'E892', next: 'E893', heart: 'EB51', heartOn: 'EB52', more: 'E712', search: 'E721', x: 'E711', check: 'E73E', add: 'E710', down: 'E70D', vol: 'E767', mute: 'E74F', del: 'E74D', info: 'E946', globe: 'E774', power: 'E7E8', hide: 'ED1A', filter: 'E71C', warn: 'E7BA', left: 'E76B', right: 'E76C', folder: 'E8B7', copy: 'E8C8', all: 'E8B3', back: 'E72B', list: 'E90B', edit: 'E70F' };
+const I = { play: 'F5B0', pause: 'F8AE', prev: 'E892', next: 'E893', heart: 'EB51', heartOn: 'EB52', more: 'E712', search: 'E721', x: 'E711', check: 'E73E', add: 'E710', down: 'E70D', vol: 'E767', mute: 'E74F', del: 'E74D', info: 'E946', globe: 'E774', power: 'E7E8', hide: 'ED1A', filter: 'E71C', warn: 'E7BA', left: 'E76B', right: 'E76C', folder: 'E8B7', copy: 'E8C8', all: 'E8B3', back: 'E72B', list: 'E90B', edit: 'E70F', person: 'E77B', eye: 'E7B3', offline: 'F384' };
 const plural = (n, one, many = one + 's') => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
 const short = (t, n = 44) => t.length > n ? t.slice(0, n).trimEnd() + '…' : t;
 const still = matchMedia('(prefers-reduced-motion: reduce)');
-const S = { view: 'library', now: null, setting: null, on: false, playing: false, q: '', sort: 'recent', favOnly: false, lf: F0(), size: 'm', favs: new Set(), hidden: new Set(), bad: new Map(), sec: 'general', wp: {}, adj: false, y: {}, firstrun: false, noteOff: false, screens: [], looks: {}, version: '', keys: {}, rules: [], playlists: [], list: '', pl: null };
+const S = { view: 'library', now: null, setting: null, on: false, playing: false, q: '', sort: 'recent', favOnly: false, lf: F0(), size: 'm', favs: new Set(), hidden: new Set(), bad: new Map(), sec: 'general', wp: {}, adj: false, y: {}, firstrun: false, noteOff: false, screens: [], looks: {}, version: '', keys: {}, rules: [], playlists: [], list: '', pl: null, key: false, dq: '', dsort: 'trend', qsort: null, df: F0(), dfit: true, by: '', byFrom: 'discover', got: {}, hid: new Map(), hidBy: new Map() };
 let jobs = {};
 const later = (k, ms, fn) => { clearTimeout(jobs[k]); jobs[k] = setTimeout(fn, ms); };
 
 /* ---------- starting ---------- */
 function boot(d) {
-  const own = parse(d.own); S.looks = d.looks; S.screens = d.screens; S.version = d.version; S.engine = d.engine; screenShape(); maxed(d.max);
-  if (own) { S.favs = new Set(own.favs ?? []); S.hidden = new Set(own.hidden ?? []); if (SORTS[own.sort]) S.sort = own.sort; if (SIZES[own.size]) S.size = own.size; OWN = (own.own ?? []).filter(w => w?.id && w.file && w.title); }
+  const own = parse(d.own); S.looks = d.looks; S.screens = d.screens; S.version = d.version; S.engine = d.engine; S.key = d.key; screenShape(); maxed(d.max); S.df.min = sharpMin();          // as sharp as this screen can show, until he says otherwise
+  if (own) { S.favs = new Set(own.favs ?? []); S.hidden = new Set(own.hidden ?? []); if (SORTS[own.sort]) S.sort = own.sort; if (SIZES[own.size]) S.size = own.size; for (const k of ['hid', 'hidBy']) S[k] = new Map((Array.isArray(own[k]) ? own[k] : []).filter(x => Array.isArray(x) && /^\d+$/.test(x[0]))); OWN = (own.own ?? []).filter(w => w?.id && w.file && w.title); }
   build(d.items, d.cache); S.firstrun = !own && LIB.length > 0; if (!own) S.bring = d.config; if (d.lists === null) { bringLists(d.config); S.brought = !!own; } else { readLists(d.lists); syncLists.t = d.lists; } check();
 }
 /* the first picture waits for both: what is on this PC, and what the controller is doing */
@@ -64,7 +64,7 @@ function card(w, o = {}) {
 const HERE = 'On your desktop';
 function paint() {
   $$('#page .card').forEach(c => {
-    const id = c.dataset.id, w = get(id), busy = S.setting === id, now = S.on && S.now === id && !busy, bad = !!w && missingFile(w), cp = $('.cap', c);
+    if (c.dataset.far) return; const id = c.dataset.id, w = get(id), busy = S.setting === id, now = S.on && S.now === id && !busy, bad = !!w && missingFile(w), cp = $('.cap', c);
     c.classList.toggle('now', now); c.classList.toggle('busy', busy); c.classList.toggle('bad', bad);
     const f = $('.fav', c), on = S.favs.has(id); if (f.getAttribute('aria-pressed') !== String(on)) { f.setAttribute('aria-pressed', on); f.innerHTML = ic(on ? I.heartOn : I.heart); }
     const h = busy ? '<span class="ring"></span>Setting…' : bad ? `${ic(I.warn)}File missing` : now ? `${ic(S.playing ? I.play : I.pause)}${HERE}` : inPl() ? 'Play from here' : 'Set as wallpaper'; if (cp.dataset.h !== h) { cp.dataset.h = h; cp.innerHTML = h; }
@@ -103,7 +103,7 @@ function list() {
 }
 const laterText = () => { const { scene: s, web: b } = LATER; return s + b ? `${[s && plural(s, 'scene'), b && plural(b, 'web wallpaper')].filter(Boolean).join(' and ')} from Wallpaper Engine ${s + b === 1 ? "isn't" : "aren't"} shown. Backdrop plays videos and pictures for now.` : ''; };
 function library() {
-  if (nothing()) return $('#page').innerHTML = `<div class="head"><div class="ttl"><h1>Library</h1></div></div><div class="empty">${ic(I.folder)}<h2>No wallpapers yet</h2><p>Add videos and pictures you already have. You can also drop files anywhere in this window.</p><div class="row"><button class="btn pri" data-act="add">Add files</button></div>${laterText() ? `<p class="mut">${laterText()}</p>` : ''}</div>`;
+  if (nothing()) return $('#page').innerHTML = `<div class="head"><div class="ttl"><h1>Library</h1></div></div><div class="empty">${ic(I.folder)}<h2>No wallpapers yet</h2><p>Add videos and pictures you already have. You can also drop files anywhere in this window.</p><div class="row"><button class="btn pri" data-act="add">Add files</button><button class="btn" data-view="discover">Find some in Discover</button></div>${laterText() ? `<p class="mut">${laterText()}</p>` : ''}</div>`;
   $('#page').innerHTML = `<div class="head"><div class="ttl"><h1>Library</h1><span class="mut" id="cnt"></span></div><div class="tools">${searchBox('lq', S.q, 'Search your library')}
     <button class="btn" data-act="favonly" aria-pressed="${S.favOnly}" aria-label="Favourites" data-tip="Favourites">${ic(S.favOnly ? I.heartOn : I.heart)}<span class="lbl">Favourites</span></button><button class="btn" data-act="sort" aria-haspopup="menu"><span id="sl"></span>${ic(I.down)}</button>${filterBtn(S.lf)}<button class="btn" data-act="add" aria-label="Add files" data-tip="Add files">${ic(I.add)}<span class="lbl">Add files</span></button></div></div><div id="res"></div>`;
   libGrid();
@@ -195,29 +195,29 @@ function render() {
   const v = S.view; closePop(true); closeModal(); closeSheet();
   $$('[data-view]').forEach(b => { if (b.closest('#bar-top')) b.dataset.view === v && !S.firstrun ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'); });
   $('#tabs').style.visibility = $('#gear').style.visibility = S.firstrun ? 'hidden' : '';
-  if (S.firstrun) firstRun(); else ({ library, playlists, settings })[v](); note(); $('#page').scrollTop = S.y[spot()] ?? 0; $('#win').dataset.pics = S.size; paintNow(); mica(); lift();
+  if (S.firstrun) firstRun(); else ({ library, discover, playlists, settings })[v](); note(); $('#page').scrollTop = S.y[spot()] ?? 0; $('#win').dataset.pics = S.size; paintNow(); mica(); lift();
 }
-const spot = () => inPl() ? 'pl' : S.view, keepSpot = () => { if (S.view !== 'settings') S.y[spot()] = $('#page').scrollTop; };          // every page comes back where it was left; Settings starts at its top
+const spot = () => inPl() ? 'pl' : S.view === 'discover' && S.by ? 'by' : S.view, keepSpot = () => { if (S.view !== 'settings') S.y[spot()] = $('#page').scrollTop; };          // every page comes back where it was left; Settings starts at its top
 const arrive = () => { if (!still.matches) $('#page').animate({ opacity: [0, 1], translate: ['0 8px', '0 0'] }, { duration: 170, easing: 'cubic-bezier(.2, .8, .2, 1)' }); };
 /* one level back: the mouse's back button and Alt + Left */
-function outOne() { if (!$('#pop').hidden) return closePop(); if (!$('#modal').hidden) return closeModal(); if (!$('#sheet').hidden) return closeSheet(); if (inPl()) return A.allpl(); if (S.view === 'settings') go('library'); }
-const go = v => { keepSpot(); if (spot() === v) S.y[v] = 0; if (S.view === v) S.pl = null; S.view = v; render(); arrive(); $('#page').focus({ preventScroll: true }); };        // pressing the tab you're on goes to its top
+function outOne() { if (!$('#pop').hidden) return closePop(); if (!$('#modal').hidden) return closeModal(); if (!$('#sheet').hidden) return closeSheet(); if (inPl()) return A.allpl(); if (S.view === 'discover' && S.by) return A.allby(); if (S.view === 'settings') go('library'); }
+const go = v => { keepSpot(); if (spot() === v) S.y[v] = 0; if (S.view === v) S.pl = null; S.by = ''; S.view = v; render(); arrive(); $('#page').focus({ preventScroll: true }); };        // pressing the tab you're on goes to its top
 const maxed = on => { const b = $('#max'); b.innerHTML = ic(on ? 'E923' : 'E922'); b.setAttribute('aria-label', on ? 'Restore' : 'Maximise'); maxPlace(); };
 /* where the maximise button is, so Windows can offer its snap layouts there */
 function maxPlace() { const r = $('#max').getBoundingClientRect(), k = devicePixelRatio, t = [r.left, r.top, r.width, r.height].map(v => Math.round(v * k)).join(' '); if (t !== maxPlace.t) { maxPlace.t = t; say('maxrect', t); } }
 
 /* ---------- clicks ---------- */
 const A = {
-  set: (b, id) => setWall(id, inPl()), fav: (b, id) => fav(id), more: (b, id) => wmenu(b, id),
+  set: (b, id) => setWall(id, inPl()), fav: (b, id) => fav(id), more: (b, id) => b.closest('.card').dataset.far ? dmenu(b, id) : wmenu(b, id),
   mi: b => { const fn = mfn[+b.dataset.i]; closePop(); fn(); }, mx: closeModal, sx: closeSheet,
   prev: () => step(-1), next: () => step(1), pp: playPause, off: () => S.on ? turnOff() : playPause(), sound: soundPop, nowinfo: () => S.on ? details(S.now ?? S.setting) : playPause(),
   sort: b => menu(b, () => '<div class="mh">Sort by</div>' + Object.entries(SORTS).map(([k, t]) => mi(t, () => { S.sort = k; store(); libGrid(); $('#page').scrollTop = 0; }, { on: S.sort === k })).join('') + '<hr><div class="mh">Picture size</div>' + Object.entries(SIZES).map(([k, t]) => mi(t, () => { S.size = k; store(); $('#win').dataset.pics = k; $('[data-act=sort]')?.focus(); }, { on: S.size === k })).join(''), 'Sort and picture size'),
   favonly: b => { S.favOnly = !S.favOnly; b.setAttribute('aria-pressed', S.favOnly); b.innerHTML = ic(S.favOnly ? I.heartOn : I.heart) + '<span class="lbl">Favourites</span>'; libGrid(true); }, showall: () => { S.q = ''; S.favOnly = false; S.lf = F0(); library(); $('#page').focus({ preventScroll: true }); }, showmature: () => { put('mature', 1); redraw(); $('#page').focus({ preventScroll: true }); },
   add: () => say('add'), clear: b => { const i = $('#' + b.dataset.for); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); i.focus(); },
-  sw: b => { const k = b.dataset.k, on = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', on); if (k === 'shuffle') { plOf(S.pl).shuffle = on; syncLists(); again(); return $('.opts .sw').focus(); } if (k === 'unk') { S.lf.unk = on; return ffresh(); } if (k === 'start') { C.start = on; pull(); return ask(`sets\nstart\t${on ? 1 : 0}`); } put(k, on ? 1 : 0); if (k === 'mature') { syncLists(); if (S.view === 'library') ffresh(); } if (k === 'sound') { paintNow(); if (sheetId) details(sheetId); } if (S.view === 'settings') { keepY(settings); if (!$('#pop').hidden) $('#pop .sw')?.focus(); } },
+  sw: b => { const k = b.dataset.k, on = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', on); if (k === 'shuffle') { plOf(S.pl).shuffle = on; syncLists(); again(); return $('.opts .sw').focus(); } if (k === 'unk') { cur().unk = on; return ffresh(); } if (k === 'dfit') { S.dfit = on; return ffresh(); } if (k === 'start') { C.start = on; pull(); return ask(`sets\nstart\t${on ? 1 : 0}`); } put(k, on ? 1 : 0); if (k === 'mature') { syncLists(); if (S.view === 'library' || S.view === 'discover') ffresh(); } if (k === 'sound') { paintNow(); if (sheetId) details(sheetId); } if (S.view === 'settings') { keepY(settings); if (!$('#pop').hidden) $('#pop .sw')?.focus(); } },
   key: b => record(b), close: () => say('close'), min: () => say('min'), max: () => say('max'),
   stopwe: b => { if (b.dataset.busy) return; b.dataset.busy = 1; b.innerHTML = '<span class="ring"></span>Stopping…'; say('stopother'); let n = 0; const look = () => { say('tell'); if (++n < 10) return later('we', 600, look); $('#note').hidden = true; note(); toast("Wallpaper Engine didn't stop. You can quit it from its own icon beside the clock.", null, 8000, true); }; later('we', 500, look); }, notex: () => { S.noteOff = true; note(); },
-  ...SHEET, ...BROWSE, ...LISTS, ...SETTINGS,
+  ...SHEET, ...BROWSE, ...LISTS, ...DISCOVER, ...SETTINGS,
   frgo: () => { S.firstrun = false; store(); render(); arrive(); $('#page .shot')?.focus({ preventScroll: true }); }, frplay: b => { A.frgo(); playPl(plOf(b.dataset.pl)); },
 };
 const press = b => $$('button', b.parentElement).forEach(x => x.setAttribute('aria-pressed', x === b));
@@ -236,7 +236,7 @@ document.addEventListener('click', e => {
   const b = t.closest('[data-act]'); if (b && A[b.dataset.act]) A[b.dataset.act](b, b.closest('.card')?.dataset.id);
 });
 document.addEventListener('contextmenu', e => { if (e.target.closest('input')) return; e.preventDefault(); const c = e.target.closest('#page .card'); if (c) A.more($('.more', c), c.dataset.id); });
-document.addEventListener('input', e => { const i = e.target; if (i.id === 'lq') { S.q = i.value; $('.search .clr').hidden = !i.value; libGrid(); } });
+document.addEventListener('input', e => { const i = e.target; if (i.id === 'lq') { S.q = i.value; $('.search .clr').hidden = !i.value; libGrid(); } if (i.id === 'dq') { S.dq = i.value; $('.search .clr').hidden = !i.value; if (!i.value.trim()) S.qsort = null; fsync(); later('disc', i.value.trim() ? 450 : 60, () => { if (S.view === 'discover' && !S.by) { $('#page').scrollTop = 0; look(); } }); } });
 document.addEventListener('keydown', e => {
   if (rec) { e.preventDefault(); if (e.key === 'Escape') return stopRec(); if (['Control', 'Alt', 'Shift', 'Meta', 'AltGraph'].includes(e.key)) return; const b = rec, k = b.dataset.k; if (e.key === 'Backspace') { put(`key.${k}`, ''); settled(); return stopRec(); }
     const key = { ' ': 'Space', ArrowRight: 'Right', ArrowLeft: 'Left', ArrowUp: 'Up', ArrowDown: 'Down' }[e.key] ?? (/^Key[A-Z]$|^Digit\d$/.test(e.code) ? e.code.slice(-1) : e.key.length === 1 ? e.key.toUpperCase() : e.key), combo = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', key].filter(Boolean);
@@ -251,7 +251,7 @@ document.addEventListener('keydown', e => {
   if (((e.key === '/' && !typing) || (e.ctrlKey && e.key.toLowerCase() === 'f')) && m.hidden) { const s = $('#page .search input'); if (s) { e.preventDefault(); closeSheet(); s.focus(); s.select(); } return; }
   if (!$('#sheet').hidden && m.hidden && p.hidden && !typing && ['ArrowLeft', 'ArrowRight'].includes(e.key)) { e.preventDefault(); return sheetStep(e.key === 'ArrowRight' ? 1 : -1); }
   const c = document.activeElement?.closest?.('.card'); if (!c || typing) return;
-  if (e.key.toLowerCase() === 'f' && !e.ctrlKey && m.hidden) return fav(c.dataset.id);
+  if (e.key.toLowerCase() === 'f' && !e.ctrlKey && m.hidden && !c.dataset.far) return fav(c.dataset.id);
   if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) && m.hidden) { e.preventDefault(); A.more($('.more', c), c.dataset.id); return; }
   if (e.key.startsWith('Arrow')) { const r = $$('.card:not([hidden])', c.parentElement), i = r.indexOf(c), cols = r.filter(x => x.offsetTop === r[0].offsetTop).length, n = r[i + { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols }[e.key]]; if (n) { e.preventDefault(); $('.shot', n).focus(); n.scrollIntoView({ block: 'nearest' }); } }
 });

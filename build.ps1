@@ -14,7 +14,7 @@ $parts = @{
   player   = @{ exe = 'Backdrop Player.exe'; libs = 'd3d11.lib', 'dxgi.lib', 'dxguid.lib', 'dcomp.lib', 'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'psapi.lib', 'runtimeobject.lib', 'windowscodecs.lib', '/SUBSYSTEM:WINDOWS' }
   copier   = @{ exe = 'Backdrop Copier.exe'; libs = 'd3d11.lib', 'dxgi.lib', 'dxguid.lib', 'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'windowscodecs.lib', '/SUBSYSTEM:WINDOWS' }
   backdrop = @{ exe = 'Backdrop.exe'; libs = 'shell32.lib', 'comctl32.lib', 'dwmapi.lib', 'wtsapi32.lib', 'advapi32.lib', 'comdlg32.lib', 'secur32.lib', '/SUBSYSTEM:WINDOWS' }
-  window   = @{ exe = 'Backdrop Window.exe'; libs = 'shell32.lib', 'comctl32.lib', 'dwmapi.lib', 'advapi32.lib', 'dxgi.lib', 'dxguid.lib', 'pdh.lib', 'psapi.lib', 'version.lib', 'runtimeobject.lib', '/SUBSYSTEM:WINDOWS' }
+  window   = @{ exe = 'Backdrop Window.exe'; libs = 'shell32.lib', 'comctl32.lib', 'dwmapi.lib', 'advapi32.lib', 'dxgi.lib', 'dxguid.lib', 'pdh.lib', 'psapi.lib', 'version.lib', 'runtimeobject.lib', 'winhttp.lib', 'crypt32.lib', '/SUBSYSTEM:WINDOWS' }
   test     = @{ exe = 'enginetest.exe'; libs = 'mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'psapi.lib', 'shell32.lib', '/SUBSYSTEM:CONSOLE' }
 }
 if ('window' -in $Only) {                                                          # its pages, and Microsoft's small signed file that finds the Edge component

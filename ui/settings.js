@@ -14,7 +14,7 @@ function settings() {
   const pick = (k, t) => `<button class="btn" data-act="choose" data-k="${k}" aria-haspopup="menu" aria-label="${t}: ${CH[k][S[k]]}. Change">${CH[k][S[k]]}${ic(I.down)}</button>`;
   const seg = (k, t, o) => `<span class="seg" role="group" aria-label="${t}">${Object.entries(o).map(([v, n]) => `<button data-act="seg" data-k="${k}" data-v="${v}" aria-pressed="${String(S[k]) === v}">${n}</button>`).join('')}</span>`;
   const kb = k => `<div class="sr"><div>${NAMES[k]}${C.taken.includes(k) && S.keys[k] ? '<small class="warnt">Another app already uses these keys. Choose others.</small>' : ''}</div><button class="btn keyb" data-act="key" data-k="${k}" aria-label="${NAMES[k]}: ${esc(S.keys[k] ?? 'none')}. Change">${esc(S.keys[k] ?? 'None')}</button></div>`;
-  const box = (...r) => `<div class="sheetl">${r.join('')}</div>`, run = running(), hid = hiddenOnes().length, n = Object.keys(C.light).length;
+  const box = (...r) => `<div class="sheetl">${r.join('')}</div>`, run = running(), hid = hiddenOnes().length + S.hid.size + S.hidBy.size, n = Object.keys(C.light).length;
   const P = {
     general: () => box(row('Start with Windows', 'Your wallpaper comes back when you sign in.', sw('start', S.start, 'Start with Windows')), row('Appearance', '', seg('theme', 'Appearance', { windows: 'Follow Windows', light: 'Light', dark: 'Dark' })), row('Closing this window', 'Your wallpaper keeps playing. Backdrop stays beside the clock.')),
     playback: () => box(row('Smoothness', '60 looks smoother in fast scenes and uses more power.', seg('fps', 'Smoothness', { 30: '30 frames', 60: '60 frames' })), row('When the wallpaper changes', '', pick('change', 'When the wallpaper changes')))
@@ -23,8 +23,8 @@ function settings() {
       + `<h3>App rules</h3>${box(...S.rules.map((r, i) => row(esc(r.app), esc(ruleText(r)), `<span class="row"><button class="btn" data-act="rule" data-i="${i}" aria-label="Change the rule for ${esc(r.app)}">Change</button><button class="btn" data-act="unrule" data-i="${i}" aria-label="Remove the rule for ${esc(r.app)}">Remove</button></span>`)), row(S.rules.length ? 'Another app' : 'Do something different for one app', S.rules.length ? '' : 'For example, stop completely while your video editor is open.', `<button class="btn" data-act="rule">${ic(I.add)}Add a rule</button>`))}`,
     keys: () => '<p class="mut lead">They work in any app. Press one to change it, then Backspace to have none.</p>' + box(...Object.keys(NAMES).map(kb)),
     storage: () => box(row('Light copies', `${copiesText()}. Your original wallpapers are never changed.`, `<button class="btn" data-act="clearlight" ${n ? '' : 'hidden'}>Clear…</button>`), row('Space limit', 'When full, the ones you use least are removed first.', pick('limit', 'Space limit'))),
-    steam: () => box(row('Show mature wallpapers', 'In your library.', sw('mature', S.mature, 'Show mature wallpapers')), row('Hidden wallpapers', hid ? `${hid} hidden.` : 'Nothing is hidden.', hid ? '<button class="btn" data-act="hidden">See them</button>' : '')),
-    about: () => box(`<div class="sr"><div>Using right now<small>${run ? 'While your wallpaper plays' : 'While nothing is playing'}, without this window.</small></div><div class="nums"><div><b id="ncpu">–</b>Processor</div><div><b id="ndec">–</b>Video decoder</div><div><b id="nmb">–</b>Memory</div></div></div>`, row('Version', `Backdrop ${esc(S.version)}`), row('Problem report', "Puts the log and your PC's screen and graphics details in one file. Nothing is sent.", '<button class="btn" data-act="report">Save…</button>'), row('Reset settings', 'Your library, favourites and playlists stay.', '<button class="btn" data-act="reset">Reset…</button>')),
+    steam: () => box(row('Steam Workshop', S.key ? 'Connected with your key.' : 'Not connected.', S.key ? '<button class="btn" data-act="keyoff">Disconnect…</button>' : '<button class="btn pri" data-view="discover">Connect</button>'), row('Show mature wallpapers', 'In Discover and in your library.', sw('mature', S.mature, 'Show mature wallpapers')), row('Hidden wallpapers and artists', hid ? `${hid} hidden.` : 'Nothing is hidden.', hid ? '<button class="btn" data-act="hidden">See them</button>' : '')),
+    about: () => box(`<div class="sr"><div>Using right now<small>${run ? 'While your wallpaper plays' : 'While nothing is playing'}, without this window.</small></div><div class="nums"><div><b id="ncpu">–</b>Processor</div><div><b id="ndec">–</b>Video decoder</div><div><b id="nmb">–</b>Memory</div></div></div>`, row('Version', `Backdrop ${esc(S.version)}`), row('Problem report', "Puts the log and your PC's screen and graphics details in one file. Nothing is sent, and your Steam key is left out.", '<button class="btn" data-act="report">Save…</button>'), row('Reset settings', 'Your library, favourites and playlists stay.', '<button class="btn" data-act="reset">Reset…</button>')),
   };
   const f = document.activeElement?.closest?.('#page .set')?.contains(document.activeElement) ? document.activeElement.dataset : null, at = f?.act && `[data-act="${f.act}"]${['k', 'v', 'i'].map(k => f[k] === undefined ? '' : `[data-${k}="${f[k]}"]`).join('')}`;
   $('#page').innerHTML = `<div class="set"><h1>Settings</h1><nav class="cats" aria-label="Settings groups">${SECS.map(([k, t, c]) => `<button data-act="sec" data-v="${k}" ${S.sec === k ? 'aria-current="page"' : ''}>${ic(c)}${t}</button>`).join('')}</nav><div class="secs"><h2>${SECS.find(s => s[0] === S.sec)[1]}</h2>${P[S.sec]()}</div></div>`;
@@ -32,7 +32,7 @@ function settings() {
   const v = $('#svol'); if (v) v.oninput = () => { putSoon('volume', v.value); v.style.setProperty('--v', S.vol + '%'); v.nextElementSibling.textContent = S.vol + '%'; }; measure(); settings.k = settingsKey();
 }
 /* drawn again only when something on the page is different */
-const settingsKey = () => JSON.stringify([S.sec, C.set, C.rules, C.taken, C.start, copiesText(), running(), hiddenOnes().length]);
+const settingsKey = () => JSON.stringify([S.sec, C.set, C.rules, C.taken, C.start, copiesText(), running(), hiddenOnes().length, S.key, S.hid.size, S.hidBy.size]);
 const settingsSync = () => { if (S.view === 'settings' && settings.k !== settingsKey() && !rec && document.activeElement?.id !== 'svol') keepY(settings); };
 const running = () => S.on && S.playing && !C.why;
 
@@ -75,7 +75,8 @@ function ruleBox(i) {
 /* ---------- hidden things ---------- */
 const hiddenOnes = () => [...S.hidden].map(get).filter(Boolean);
 function hiddenBox() {
-  openModal(`<div class="in"><h2>Hidden</h2>${hiddenOnes().map(w => `<div class="hr"><div>${esc(w.title)}</div><button class="btn" data-act="unhide" data-i="${w.id}" aria-label="Show ${esc(w.title)} again">Show again</button></div>`).join('') || '<p>Nothing is hidden any more.</p>'}</div><div class="ft"><button class="btn pri" data-act="mx">Done</button></div>`, '', 'Hidden');
+  const row = (k, i, t, s) => `<div class="hr"><div>${esc(t)}<small>${s}</small></div><button class="btn" data-act="unhide" data-k="${k}" data-i="${i}" aria-label="Show ${esc(t)} again">Show again</button></div>`;
+  openModal(`<div class="in"><h2>Hidden</h2>${[...hiddenOnes().map(w => row('hidden', w.id, w.title, 'In your library')), ...[...S.hidBy].map(([i, n]) => row('hidBy', i, n || 'An artist', 'Everything by this artist, in Discover')), ...[...S.hid].map(([i, t]) => row('hid', i, t || 'A wallpaper', 'In Discover'))].join('') || '<p>Nothing is hidden any more.</p>'}</div><div class="ft"><button class="btn pri" data-act="mx">Done</button></div>`, '', 'Hidden');
 }
 
 const SETTINGS = {
@@ -83,10 +84,10 @@ const SETTINGS = {
   choose: b => { const k = b.dataset.k; menu(b, () => Object.entries(CH[k]).map(([v, t]) => mi(t, () => { put(k, v); keepY(settings); $(`[data-act=choose][data-k=${k}]`)?.focus({ preventScroll: true }); }, { on: String(S[k]) === v })).join(''), b.getAttribute('aria-label')); },
   seg: b => { put(b.dataset.k, b.dataset.v); press(b); if (b.dataset.k === 'theme') theme(); }, press: b => press(b),
   rule: b => ruleBox(b.dataset.i === undefined ? undefined : +b.dataset.i), unrule: b => { const was = S.rules, r = was[+b.dataset.i]; sendRules(was.filter(x => x !== r)); keepY(settings); toast(`Removed the rule for ${r.app}.`, { label: 'Undo', fn: () => { sendRules(was); if (S.view === 'settings') keepY(settings); } }); },
-  hidden: hiddenBox, unhide: b => { S.hidden.delete(b.dataset.i); store(); redraw(); const f = modalFrom; hiddenBox(); modalFrom = f; },
+  hidden: hiddenBox, unhide: b => { hideToast(); S[b.dataset.k].delete(b.dataset.i); store(); redraw(); const f = modalFrom; hiddenBox(); modalFrom = f; },
   clearlight: () => dialog({ title: 'Clear all light copies?', body: `Your original wallpapers stay. Each light copy is made again the next time you use that wallpaper.`, ok: 'Clear', bad: 1, fn: () => { ask('clear'); back($('[data-act=choose][data-k=limit]')); } }),
   report: () => say('report'),
-  reset: () => dialog({ title: 'Reset all settings?', body: 'Everything in Settings goes back to how it started, including shortcuts and app rules. Your library, favourites, playlists and the settings of each wallpaper stay.', ok: 'Reset', bad: 1, fn: () => {
+  reset: () => dialog({ title: 'Reset all settings?', body: 'Everything in Settings goes back to how it started, including shortcuts and app rules. Your library, favourites, playlists, Steam key and the settings of each wallpaper stay.', ok: 'Reset', bad: 1, fn: () => {
     const was = { ...C.set }, rules = S.rules, start = S.start, to = (set, r, st) => { C.set = { ...set }; C.start = st; pull(); ask('sets\n' + Object.entries(set).map(([k, v]) => `${k}\t${line(v)}`).join('\n') + `\nstart\t${st ? 1 : 0}`); sendRules(r); theme(); paintNow(); if (S.view === 'settings') keepY(settings); };
     to(C.def, [], false); toast('Settings are back to how they started.', { label: 'Undo', fn: () => to(was, rules, start) }, 8000); } }),
 };

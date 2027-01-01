@@ -14,13 +14,13 @@ function build(items, cache) {
     const p = parse(it.p), kind = String(p?.type ?? '').toLowerCase(); if (!p || !/^\d+$/.test(it.id)) continue; if (kind === 'scene' || kind === 'web') { later[kind]++; later.ids.add(it.id); continue; } if (kind !== 'video' || typeof p.file !== 'string') continue;
     const file = p.file.replaceAll('/', '\\'); if (/(^|\\)\.\.(\\|$)|:|^\\/.test(file)) continue;                   // a wallpaper may only name a file in its own folder
     const m = more.get(it.id), tags = String(m?.tags ?? '').split(',').map(t => t.trim()).concat(p.tags ?? []);
-    out.push({ id: it.id, title: String(p.title ?? m?.title ?? nameOf(file)), file: `${it.dir}\\${file}`, type: 'Video', steam: it.id, genre: tags.find(t => GENRES.has(t)) ?? '', res: tags.find(t => RES.test(t)) ?? '', rating: tags.find(t => /^(Everyone|Questionable|Mature)$/.test(t)) ?? String(p.contentrating ?? ''), added: +(m?.subscriptiondate || it.at), by: c?.users?.[m?.authorsteamid] ?? '' });
+    out.push({ id: it.id, title: String(p.title ?? m?.title ?? nameOf(file)), file: `${it.dir}\\${file}`, type: 'Video', steam: it.id, genre: tags.find(t => GENRES.has(t)) ?? '', res: tags.find(t => RES.test(t)) ?? '', rating: tags.find(t => /^(Everyone|Questionable|Mature)$/.test(t)) ?? String(p.contentrating ?? ''), added: +(m?.subscriptiondate || it.at), by: c?.users?.[m?.authorsteamid] ?? '', byId: String(m?.authorsteamid ?? '') });
   }
   LIB = out; LATER = later;
 }
 
 /* ---------- what this window keeps ---------- */
-const store = () => say('save', JSON.stringify({ v: 1, favs: [...S.favs], hidden: [...S.hidden], sort: S.sort, size: S.size, own: OWN }));
+const store = () => say('save', JSON.stringify({ v: 1, favs: [...S.favs], hidden: [...S.hidden], sort: S.sort, size: S.size, own: OWN, hid: [...S.hid], hidBy: [...S.hidBy] }));
 const all = () => [...OWN, ...LIB], nothing = () => !all().length;
 const get = id => OWN.find(w => w.id === id) ?? LIB.find(w => w.id === id) ?? (GHOST?.id === id ? GHOST : undefined);
 const known = p => { if (get(p.id)) return; GHOST = { id: p.id, title: p.title, file: p.file, type: PICTURES.test(p.file) ? 'Picture' : 'Video', genre: '', res: '', rating: '', added: 0, by: '' }; if (!F[p.file]) say('facts', p.file); };      // on the desktop, but not in the library
@@ -67,8 +67,8 @@ function drop(id) {                                                 // one of hi
   toast(w.base ? `Deleted the copy “${short(w.title)}”.` : `Removed “${short(w.title)}” from your library. The file is still there.`, { label: 'Undo', fn: () => { OWN = [...OWN.slice(0, at), w, ...OWN.slice(at)]; if (heart) S.favs.add(id); if (was) { S.wp[id] = was; sendWp(id); } store(); redraw(); } }, 6500);
 }
 function itemsIn(items, cache) {                                    // Steam brought or removed something while the window was open
-  const had = new Set(LIB.map(w => w.id)); build(items, cache); check(); const now = LIB.filter(w => !had.has(w.id)); if (started && now.length) toast(now.length === 1 ? `“${short(now[0].title)}” is in your library.` : `${now.length} new wallpapers are in your library.`);
+  const had = new Set([...LIB.map(w => w.id), ...LATER.ids]); build(items, cache); check(); const now = [...LIB, ...[...LATER.ids].map(id => ({ id, title: D.get(id)?.title ?? 'A wallpaper' }))].filter(w => !had.has(w.id)); if (!started) return; if (now.length) arrived(now); else if (S.view === 'discover') subsNow();
 }
 function factsIn() {
-  if (waiting && waiting.good.every(f => F[f])) return added(); begin(); if (!started) return; const k = JSON.stringify(all().map(w => [w.id, missingFile(w)])); if (k !== factsIn.k) { factsIn.k = k; redraw(); } else paint(); askStills(); if (GHOST && S.now === GHOST.id) { mica(); paintNow(); }
+  if (waiting && waiting.good.every(f => F[f])) return added(); begin(); if (!started) return; const k = JSON.stringify(all().map(w => [w.id, missingFile(w)])); if (k !== factsIn.k) { factsIn.k = k; redraw(); if (sheetId && get(sheetId) && !$('#sheet').contains(document.activeElement)) details(sheetId); } else paint(); askStills(); if (GHOST && S.now === GHOST.id) { mica(); paintNow(); }
 }

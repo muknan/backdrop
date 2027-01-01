@@ -39,7 +39,7 @@ const ON = {
   looks(d) { S.looks = d.looks; theme(); },
   screens(d) { S.screens = d.screens; screenShape(); },
   max(d) { maxed(d.on); }, maxhot(d) { $('#max').classList.toggle('hot', d.on); },
-  items(d) { itemsIn(d.items, d.cache); },
+  items(d) { itemsIn(d.items, d.cache); }, shop(d) { shopIn(d); }, key(d) { keyIn(d); }, coming(d) { comingIn(d); },
   report(d) { toast(d.ok ? 'The report is saved.' : "It couldn't be saved there. Try another folder.", d.ok ? null : { label: 'Try again', fn: () => say('report') }, 5000, !d.ok); },
   gone() { begin(true); toast("Backdrop isn't answering.", { label: 'Try again', fn: () => say('tell') }, 8000, true); },
 };

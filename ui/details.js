@@ -52,23 +52,28 @@ function aboutOf(w) {
   return [['Type', w.type], ['Length', m?.sec && lasts(m.sec)], ['Resolution', m && !m.copy ? `${m.w} × ${m.h}` : sizeText(w.res)], ['File', f?.bytes && mbText(f.bytes)], ['Genre', w.genre !== 'Unspecified' && w.genre], ['Light copy', copy]].filter(x => x[1]).map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join('');
 }
 const aboutNow = () => { const d = $('#facts'), w = get(sheetId); if (!d || !w) return; const h = aboutOf(w); if (d.dataset.h !== h) { d.dataset.h = h; d.innerHTML = h; } };
-function details(id) {
-  const w = get(id); if (!w) return; const sh = $('#sheet'), again = sheetId === id && !sh.hidden, y = sh.scrollTop, old = again ? $('#pv') : null;
+/* draws the sheet; what comes back shows it, with the scroll place and the focus kept if it was this one already */
+function putSheet(id, title, body) {
+  const sh = $('#sheet'), again = sheetId === id && !sh.hidden, y = sh.scrollTop, old = again ? $('#pv') : null;
   const a = again && sh.contains(document.activeElement) ? document.activeElement.dataset : null;
   const at = a && (a.act ? `[data-act="${a.act}"]${a.v === undefined ? '' : `[data-v="${a.v}"]`}` : a.wp ? `[data-wp="${a.wp}"]` : null);
   const open = !sh.hidden, row = sheetRow(), at0 = row.indexOf(id), stepper = at0 >= 0 && row.length > 1 ? `<button class="ib" data-act="sprev" aria-label="Previous in this list" data-tip="Previous (Left arrow)" ${at0 ? '' : 'disabled'}>${ic(I.left)}</button><button class="ib" data-act="snext" aria-label="Next in this list" data-tip="Next (Right arrow)" ${at0 < row.length - 1 ? '' : 'disabled'}>${ic(I.right)}</button>` : '';
-  if (sh.hidden) sheetFrom = document.activeElement; if (!again) S.adj = false; sheetId = id; const v = film(w);
+  if (sh.hidden) sheetFrom = document.activeElement; if (!again) S.adj = false; sheetId = id;
+  sh.innerHTML = `<div class="top"><span>${title}</span>${stepper}<button class="ib" data-act="sx" aria-label="Close details" data-tip="Close">${ic(I.x)}</button></div>${body()}`;
+  if (old && $('#pv') && old.className === $('#pv').className && old.firstElementChild?.tagName === $('#pv').firstElementChild?.tagName) { $('#pv').replaceWith(old); $('video', old)?.play().catch(() => {}); }
+  return () => { sh.hidden = $('#scrim').hidden = false; if (again) { sh.style.animation = 'none'; sh.scrollTop = y; if (at) $(at, sh)?.focus({ preventScroll: true }); } else { sh.style.animation = open ? 'none' : ''; sh.scrollTop = 0; sh.focus({ preventScroll: true }); } };
+}
+function details(id) {
+  const w = get(id); if (!w) { const d = D.get(id); return d && farDetails(d); } const v = film(w);
   const problem = missingFile(w) ? `<div class="grp"><b>This file is missing</b><p>It was moved or deleted. ${w.steam ? 'Steam can download it again: on its Steam page, press Unsubscribe and then Subscribe.' : 'Put it back where it was, or remove it from your library.'}</p></div>`
     : S.bad.get(id) ? '<div class="grp"><b>Why it didn\'t start</b><p>It took too long. Your PC may have been busy just then, so try it again.</p></div>'
     : S.bad.has(id) ? `<div class="grp"><b>Why it won't play</b><p>The ${w.type === 'Video' ? 'video' : 'picture'} is damaged or uses a format Windows can't read. ${w.steam ? 'On its Steam page, press Unsubscribe and then Subscribe to download it again, or hide it.' : 'Try another copy of the file.'}</p></div>` : '';
-  sh.innerHTML = `<div class="top"><span>Details</span>${stepper}<button class="ib" data-act="sx" aria-label="Close details" data-tip="Close">${ic(I.x)}</button></div>
+  const show = putSheet(id, 'Details', () => `
     <div class="pv" id="pv">${w.type === 'Video' && v && !still.matches ? `<video src="${esc(v)}" ${img(w) ? `poster="${esc(img(w))}"` : ''} data-dress="${id}" muted loop autoplay playsinline></video>` : `<img ${w.type === 'Picture' && fact(w)?.ok && fact(w).url ? `src="${esc(fact(w).url)}"` : src(w)} data-dress="${id}" alt="">`}</div>
-    <h2>${esc(w.title)}</h2>${w.by ? `<p class="mut">by ${esc(w.by)}</p>` : ''}<div class="row act"><button class="btn pri" data-act="sset"></button><button class="btn" data-act="sfav" aria-pressed="${S.favs.has(id)}" aria-label="Favourite" data-tip="Favourite">${ic(S.favs.has(id) ? I.heartOn : I.heart)}</button>${w === GHOST ? '' : `<button class="btn" data-act="spl" aria-label="Playlists" aria-haspopup="menu" data-tip="Add to a playlist">${ic(I.add)}</button>`}<button class="btn" data-act="smore" aria-label="More" aria-haspopup="menu" data-tip="More">${ic(I.more)}</button></div>${problem}
+    <h2>${esc(w.title)}</h2>${byLine(w.byId, w.by)}<div class="row act"><button class="btn pri" data-act="sset"></button><button class="btn" data-act="sfav" aria-pressed="${S.favs.has(id)}" aria-label="Favourite" data-tip="Favourite">${ic(S.favs.has(id) ? I.heartOn : I.heart)}</button>${w === GHOST ? '' : `<button class="btn" data-act="spl" aria-label="Playlists" aria-haspopup="menu" data-tip="Add to a playlist">${ic(I.add)}</button>`}<button class="btn" data-act="smore" aria-label="More" aria-haspopup="menu" data-tip="More">${ic(I.more)}</button></div>${problem}
     ${settingsOf(id)}
-    <div class="grp"><div class="hd"><b>About</b></div><dl id="facts"></dl></div>`;
-  if (old && $('#pv') && old.firstElementChild?.tagName === $('#pv').firstElementChild?.tagName) { $('#pv').replaceWith(old); $('video', old)?.play().catch(() => {}); }
-  aboutNow(); sh.hidden = $('#scrim').hidden = false; if (again) { sh.style.animation = 'none'; sh.scrollTop = y; if (at) $(at, sh)?.focus({ preventScroll: true }); } else { sh.style.animation = open ? 'none' : ''; sh.scrollTop = 0; sh.focus({ preventScroll: true }); }
-  paint(); const pv = $('#pv'), el = pv.firstElementChild; dress(el, id); grab(id);
+    <div class="grp"><div class="hd"><b>About</b></div><dl id="facts"></dl></div>`);
+  aboutNow(); show(); paint(); const pv = $('#pv'), el = pv.firstElementChild; dress(el, id); grab(id);
   const learn = () => { const x = el.videoWidth || el.naturalWidth, h = el.videoHeight || el.naturalHeight; if (!x || !h || (el.tagName === 'IMG' && w.type === 'Video')) return; META[w.file] = { w: x, h, sec: el.duration || 0, copy: v.includes('//copies.') }; if (sheetId === id) { grab(id); aboutNow(); } };
   if (!el.dataset.on) { el.dataset.on = 1; el.addEventListener(el.tagName === 'VIDEO' ? 'loadedmetadata' : 'load', learn); learn(); }
   pv.onpointerdown = e => {
@@ -108,7 +113,7 @@ function forAll(id) {
 }
 
 const SHEET = {
-  sset: b => { if (b.getAttribute('aria-disabled') === 'true') return; setWall(sheetId, inPl()); }, spl: b => plMenu(b, sheetId), sprev: () => sheetStep(-1), snext: () => sheetStep(1), sfav: () => fav(sheetId), smore: b => menu(b, () => moreItems(sheetId), 'More'),
+  sset: b => { if (b.getAttribute('aria-disabled') === 'true') return; setWall(sheetId, inPl()); }, spl: b => plMenu(b, sheetId), sprev: () => sheetStep(-1), snext: () => sheetStep(1), sfav: () => fav(sheetId), smore: b => get(sheetId) ? menu(b, () => moreItems(sheetId), 'More') : dmenu(b, sheetId),
   fit: b => { setWp(sheetId, { fit: b.dataset.v }); details(sheetId); }, look: b => { setWp(sheetId, { look: b.dataset.v }); press(b); grab(sheetId); }, flip: b => { setWp(sheetId, { flip: !wp(sheetId).flip }); b.setAttribute('aria-checked', wp(sheetId).flip); grab(sheetId); },
   adj: () => { S.adj = !S.adj; details(sheetId); }, wsound: () => { put('sound', 1); paintNow(); details(sheetId); },
   wreset: () => { const id = sheetId, was = S.wp[id]; S.wp[id] = {}; setWp(id, {}); details(id); toast('Settings are back to normal.', { label: 'Undo', fn: () => { S.wp[id] = was; setWp(id, {}); if (sheetId === id) details(id); } }); },
