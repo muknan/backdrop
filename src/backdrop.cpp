@@ -124,10 +124,12 @@ struct Player {
   void Quit() { if (quitting) return; quitting = true; since = GetTickCount64(); Say("quit"); SetTimer(g_me, T_SLOW, 2500, nullptr); }
 };
 struct Screen {
-  std::wstring name; RECT rc{}; HWND still = nullptr; HANDLE stillMem = nullptr; std::unique_ptr<Player> now, next; std::vector<std::unique_ptr<Player>> leaving; bool covered = false; ULONGLONG fadeDone = 0;
+  std::wstring name; RECT rc{}; HWND still = nullptr; HANDLE stillMem = nullptr, pic = nullptr; std::unique_ptr<Player> now, next; std::vector<std::unique_ptr<Player>> leaving; bool covered = false; ULONGLONG fadeDone = 0;
   std::wstring atFile, atSrc; long long at = 0; ULONGLONG atTick = 0; bool asked = false, swap = false, redo = false;       // where to carry on: in this original, at this moment. swap: the same wallpaper from another file
 };
 std::vector<std::unique_ptr<Screen>> g_screens; WORD g_ids = 0;
+
+bool Quiet() { return g_locked || g_dark || g_away || g_asleep; }                  // nobody can see any screen
 
 /* ---------- lighter copies: which file to play for a wallpaper ---------- */
 // Scenes and web wallpapers have no original that could be played: for them it is a recording, and its first picture (.jpg) until that is ready.
@@ -177,19 +179,25 @@ std::unique_ptr<Player> Start(Screen& s) {
   s.swap = false; SetTimer(g_me, T_SLOW, 1000, nullptr); return p;
 }
 
-/* ---------- the still picture: Windows keeps it, this process doesn't ---------- */
-void DropStill(Screen& s) { if (s.still) { DestroyWindow(s.still); s.still = nullptr; } }
-void ShowStill(Screen& s, HWND above) {
-  int w = s.rc.right - s.rc.left, h = s.rc.bottom - s.rc.top; HWND desk = Desk(); if (!desk || !s.stillMem) return; DropStill(s);
-  POINT at{s.rc.left, s.rc.top}; ScreenToClient(desk, &at);
-  s.still = CreateWindowEx(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY, L"BackdropStill", L"", WS_CHILD | WS_DISABLED, at.x, at.y, w, h, desk, nullptr, g_inst, nullptr); if (!s.still) return;
-  BITMAPINFO bi{}; bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB}; void* bits; HDC dc = CreateCompatibleDC(nullptr);
-  if (HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, s.stillMem, 0)) {
-    HGDIOBJ old = SelectObject(dc, bmp); SIZE sz{w, h}; POINT zero{}; BLENDFUNCTION b{AC_SRC_OVER, 0, 255, 0};
-    if (!UpdateLayeredWindow(s.still, nullptr, &at, &sz, dc, &zero, 0, &b, ULW_OPAQUE)) Log(L"still picture failed (%lu)", GetLastError());
-    SelectObject(dc, old); DeleteObject(bmp);
+/* ---------- the still picture: nothing runs for it ---------- */
+// It paints itself, from memory it shares with nobody (Windows puts that aside while it isn't needed). A window that is only handed its picture
+// (UpdateLayeredWindow) stays invisible on the real desktop, because that has no surface of its own.
+void DropStill(Screen& s) { if (s.still) { DestroyWindow(s.still); s.still = nullptr; } if (s.pic) { CloseHandle(s.pic); s.pic = nullptr; } }
+LRESULT CALLBACK StillProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+  if (m == WM_ERASEBKGND) return 1; if (m != WM_PAINT) return DefWindowProc(h, m, w, l);
+  PAINTSTRUCT p; HDC to = BeginPaint(h, &p);
+  for (auto& s : g_screens) if (s->still == h && s->pic) {
+    int x = s->rc.right - s->rc.left, y = s->rc.bottom - s->rc.top; BITMAPINFO bi{}; bi.bmiHeader = {sizeof(BITMAPINFOHEADER), x, -y, 1, 32, BI_RGB}; void* bits; HDC dc = CreateCompatibleDC(to);
+    if (HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, s->pic, 0)) { HGDIOBJ old = SelectObject(dc, bmp); BitBlt(to, 0, 0, x, y, dc, 0, 0, SRCCOPY); SelectObject(dc, old); DeleteObject(bmp); } else Log(L"still picture failed (%lu)", GetLastError());
+    DeleteDC(dc);
   }
-  DeleteDC(dc); SetWindowPos(s.still, above ? above : HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  EndPaint(h, &p); return 0;
+}
+void ShowStill(Screen& s, HWND above) {
+  int w = s.rc.right - s.rc.left, h = s.rc.bottom - s.rc.top; HWND desk = Desk(); if (!desk || !s.stillMem) return; DropStill(s); POINT at{s.rc.left, s.rc.top}; ScreenToClient(desk, &at);
+  s.still = CreateWindowEx(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY, L"BackdropStill", L"", WS_CHILD | WS_DISABLED, at.x, at.y, w, h, desk, nullptr, g_inst, nullptr); if (!s.still) return; s.pic = s.stillMem; s.stillMem = nullptr;
+  SetLayeredWindowAttributes(s.still, 0, 255, LWA_ALPHA); SetWindowPos(s.still, above ? above : HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW); RedrawWindow(s.still, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+  if (!Quiet()) DwmFlush();                                                        // on the screen before the player above it goes
 }
 void Park(Screen& s) {                                                             // ask the player for its picture; it ends once that is safely shown
   if (!s.now || !s.now->shown || s.now->quitting || s.stillMem) return;
@@ -219,7 +227,6 @@ bool Covered(const RECT& area) {
 
 /* ---------- what should be happening, and making it so ---------- */
 bool g_paintWant = false;                                                          // a player has to come for a moment just to hand over its picture (extras.h)
-bool Quiet() { return g_locked || g_dark || g_away || g_asleep; }                  // nobody can see any screen
 bool Saving() { std::string b = Get("battery"); return (g_saver && b != "play") || (g_battery && b == "always"); }
 bool Open(const Screen& s) { return g_on && !g_userPaused && !Saving() && !g_otherApp && g_stopFor.empty() && !s.covered && !Quiet(); }          // something may move on this screen now
 bool There(const Screen& s) { return (s.still && s.atFile == g_now.file) || (s.now && s.now->shown && s.now->of.file == g_now.file); }
@@ -300,12 +307,12 @@ void Screens() {                                                                
   for (auto& o : old) if (o) DropStill(*o); Fresh();
 }
 
-void Step(int d); void Changed();
+void Step(int d); void Changed(); void GoOn(const std::wstring& list);
 void Say(const std::wstring& title, const std::wstring& text) { if (!g_tray.cbSize || (g_window && IsWindowVisible(g_window) && !IsIconic(g_window))) return; auto n = g_tray; n.uFlags = NIF_INFO; n.dwInfoFlags = NIIF_NONE | NIIF_RESPECT_QUIET_TIME; wcsncpy_s(n.szInfoTitle, title.c_str(), _TRUNCATE); wcsncpy_s(n.szInfo, text.c_str(), _TRUNCATE); Shell_NotifyIcon(NIM_MODIFY, &n); }        // the window says it itself
 void Failed(const Paper& of, const char* how, const Paper* kept) {                 // kept: what stays on the desktop instead
   bool rolled = !of.list.empty() && g_rolled == of.id, closed = !strcmp(how, "open"); g_bad.insert(of.file); g_failed = of; g_failedHow = how; g_fails++;
   Say(L"Can't play " + of.title, (!strcmp(how, "slow") ? L"It took too long to start." : closed ? L"Backdrop can't record it while Wallpaper Engine is open." : !strcmp(how, "none") ? L"Backdrop needs Wallpaper Engine to record it." : !strcmp(how, "record") ? L"It couldn't be recorded." : L"Windows can't open this file.") + std::wstring(kept ? L" Your last wallpaper is still on." : L""));
-  if (kept) { g_now = *kept; if (!g_past.empty() && g_past.back().file == g_now.file) g_past.pop_back(); Fresh(); SaveSoon(); Settle(); if (rolled) Step(1); } else { g_trouble = !strcmp(how, "slow") ? L"it took too long to start" : closed ? L"Wallpaper Engine is open" : !strcmp(how, "none") ? L"Wallpaper Engine isn't installed" : !strcmp(how, "record") ? L"it couldn't be recorded" : L"this file can't be played"; if (!of.list.empty()) Step(1); Tray(); }              // a playlist goes on with its next one. Those that failed aren't tried again, so this ends
+  if (kept) { g_now = *kept; if (!g_past.empty() && g_past.back().file == g_now.file) g_past.pop_back(); Fresh(); SaveSoon(); Settle(); if (rolled) GoOn(of.list); } else { g_trouble = !strcmp(how, "slow") ? L"it took too long to start" : closed ? L"Wallpaper Engine is open" : !strcmp(how, "none") ? L"Wallpaper Engine isn't installed" : !strcmp(how, "record") ? L"it couldn't be recorded" : L"this file can't be played"; if (!of.list.empty()) Step(1); Tray(); }              // a playlist goes on with its next one. Those that failed aren't tried again, so this ends
 }
 void Fail(Screen& s, Player& q, const std::wstring& why, bool slow = false) {                         // the one that was playing stays; nothing is tried over and over
   bool next = s.next.get() == &q, mine = q.of.file == g_now.file, copy = q.file != q.of.file; Paper of = q.of; Log(L"can't play: %s%s", why.c_str(), copy ? L" (the lighter copy)" : L""); std::wstring file = q.file;
@@ -349,7 +356,7 @@ bool CopyWanted(Paper& p, std::wstring& n) {                                    
   if (g_again.empty()) return false; p = g_again[0]; n = CopyName(p); return true;
 }
 void CopySoon() {
-  static std::wstring of; Paper p; std::wstring n; bool want = CopyWanted(p, n); if (want && g_copy.proc && n != g_copy.out && p.id == g_now.id && IsLive(p.file) && (g_light.empty() || g_copy.of.id == p.id)) DropCopy();         // he is waiting for this one, or wants it recorded differently
+  static std::wstring of; Paper p; std::wstring n; bool want = CopyWanted(p, n); if (want && g_copy.proc && n != g_copy.out && p.id == g_now.id && IsLive(p.file) && (g_copy.of.id == p.id || ((g_light.empty() || IsPicture(g_light)) && g_copy.pct < 80))) DropCopy();         // he is waiting for this one to move, or wants it recorded differently. Another one that is as good as done is finished first
   if (!want || g_copy.proc) { KillTimer(g_me, T_COPY); of.clear(); } else if (of != n) { of = n; SetTimer(g_me, T_COPY, IsLive(p.file) ? std::min(kCopy, 350u) : kCopy, nullptr); }
 }
 std::wstring EngineFor(const std::wstring& file) { size_t a = file.find(L"\\steamapps\\"); return a == std::wstring::npos ? L"-" : file.substr(0, a) + L"\\steamapps\\common\\wallpaper_engine"; }        // Steam keeps a program and its Workshop items on the same drive
@@ -451,6 +458,7 @@ std::string SignedIn() {                                                        
   std::wstring t = Env(L"BACKDROP_TEST_SIGNIN", L""); if (!t.empty()) return Narrow(t); std::string o; HANDLE h; TOKEN_STATISTICS s; DWORD n; if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &h)) return o;
   PSECURITY_LOGON_SESSION_DATA d = nullptr; if (GetTokenInformation(h, TokenStatistics, &s, sizeof s, &n) && !LsaGetLogonSessionData(&s.AuthenticationId, &d) && d) { o = std::to_string(d->LogonTime.QuadPart); LsaFreeReturnBuffer(d); } CloseHandle(h); return o;
 }
+void GoOn(const std::wstring& list) { if (List* l = ListOf(list)) { Paper p = Pick(*l, 1); if (!p.file.empty()) { g_auto = true; Play(p); g_auto = false; } } }          // past one that can't be played. It may have been the playlist's first, so what is on the desktop needn't be from it
 void Step(int d) {                                                                 // through the playlist that is on, or the list he was last looking at in the window
   if (List* l = ListOf(g_now.list)) { Paper p = Pick(*l, d); if (!p.file.empty()) Play(p, d < 0); return; }
   std::vector<Paper> o; for (auto& l : Split(ReadAll(g_dir + L"\\order.txt"), '\n')) { Paper p = Unline(Split(l, '\t'), 0); if (!p.file.empty()) o.push_back(p); }
@@ -586,7 +594,7 @@ void Order(const std::wstring& text) {
 
 LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   if (m == g_shellHook && g_shellHook) { UINT c = (UINT)w & 0x7fff; if (c == HSHELL_WINDOWCREATED || c == HSHELL_WINDOWDESTROYED || c == HSHELL_WINDOWACTIVATED || c == HSHELL_GETMINRECT || c == 16) LookSoon(); return 0; }
-  if (m == g_taskbarCreated && g_taskbarCreated) { Log(L"Explorer restarted"); IconsAnew(); AddTray(); for (auto& s : g_screens) s->still = nullptr; SetTimer(h, T_DESK, 200, nullptr); return 0; }
+  if (m == g_taskbarCreated && g_taskbarCreated) { Log(L"Explorer restarted"); IconsAnew(); AddTray(); for (auto& s : g_screens) DropStill(*s); SetTimer(h, T_DESK, 200, nullptr); return 0; }
   switch (m) {
     case WM_BD_PLAYER: OnPlayer(w, l); return 0;
     case WM_BD_COPY: if (l == kSeen) { if (g_copy.proc && g_copy.id == w && g_copy.of.id == g_now.id) { Fresh(); Settle(); } } else if (g_copy.proc && g_copy.id == w && g_copy.pct != (int)l) { g_copy.pct = (int)l; Changed(); } return 0;
@@ -632,7 +640,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR words, int) {
   g_inst = inst; BeGentle(false); SetErrorMode(SEM_FAILCRITICALERRORS); g_dir = Env(L"BACKDROP_DATA", L""); if (g_dir.empty()) g_dir = Env(L"LOCALAPPDATA", L".") + L"\\Backdrop"; CreateDirectory(g_dir.c_str(), nullptr); Load(); ReadOptions(ReadAll(g_dir + L"\\options.txt")); Unlink(Room()); for (auto& c : AllCopies()) if (c.name.find(L".part") != std::wstring::npos) DeleteFile((Copies() + c.name).c_str());
   g_job = CreateJobObject(nullptr, nullptr); JOBOBJECT_EXTENDED_LIMIT_INFORMATION j{}; j.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; SetInformationJobObject(g_job, JobObjectExtendedLimitInformation, &j, sizeof j);        // players can never outlive this process
 
-  WNDCLASS wc{}; wc.lpfnWndProc = Proc; wc.hInstance = inst; wc.lpszClassName = kClass.c_str(); RegisterClass(&wc); wc.lpfnWndProc = DefWindowProc; wc.lpszClassName = L"BackdropStill"; RegisterClass(&wc);
+  WNDCLASS wc{}; wc.lpfnWndProc = Proc; wc.hInstance = inst; wc.lpszClassName = kClass.c_str(); RegisterClass(&wc); wc.lpfnWndProc = StillProc; wc.lpszClassName = L"BackdropStill"; RegisterClass(&wc);
   g_me = CreateWindowEx(WS_EX_TOOLWINDOW, kClass.c_str(), L"Backdrop", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr); if (!g_me) return 1;
   if (HMODULE ux = LoadLibraryEx(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) if (auto dark = (int(WINAPI*)(int))GetProcAddress(ux, MAKEINTRESOURCEA(135))) dark(1);        // the menu follows Windows' light or dark setting
   g_taskbarCreated = RegisterWindowMessage(L"TaskbarCreated"); g_shellHook = RegisterWindowMessage(L"SHELLHOOK"); RegisterShellHookWindow(g_me);
