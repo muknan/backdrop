@@ -111,9 +111,27 @@ function list() {
 function library() {
   if (nothing()) return $('#page').innerHTML = `<div class="head"><div class="ttl"><h1>Library</h1></div></div><div class="empty">${ic(I.folder)}<h2>No wallpapers yet</h2><p>Add videos and pictures you already have. You can also drop files anywhere in this window.</p><div class="row"><button class="btn pri" data-act="add">Add files</button><button class="btn" data-view="discover">Find some in Discover</button></div></div>`;
   $('#page').innerHTML = `<div class="head"><div class="ttl"><h1>Library</h1><span class="mut" id="cnt"></span></div><div class="tools">${searchBox('lq', S.q, 'Search your library')}
-    <button class="btn" data-act="favonly" aria-pressed="${S.favOnly}" aria-label="Favourites" data-tip="Favourites">${ic(S.favOnly ? I.heartOn : I.heart)}<span class="lbl">Favourites</span></button><button class="btn" data-act="sort" aria-haspopup="menu"><span id="sl"></span>${ic(I.down)}</button>${filterBtn(S.lf)}<button class="btn" data-act="add" aria-label="Add files" data-tip="Add files">${ic(I.add)}<span class="lbl">Add files</span></button></div></div><div id="res"></div>`;
+    <button class="btn" data-act="favonly" aria-pressed="${S.favOnly}" aria-label="Favourites" data-tip="Favourites">${ic(S.favOnly ? I.heartOn : I.heart)}<span class="lbl">Favourites</span></button><button class="btn" data-act="sort" aria-haspopup="menu">${wide('sl', Object.values(SORTS))}${ic(I.down)}</button>${filterBtn(S.lf)}<button class="btn" data-act="add" aria-label="Add files" data-tip="Add files">${ic(I.add)}<span class="lbl">Add files</span></button></div></div><div id="res"></div>`;
   libGrid();
 }
+/* brings a part of the page in line with new markup and leaves alone what stays as it was: a switch goes on sliding, the focus stays where it is, and rows come and go gently */
+const made = html => { const t = document.createElement('template'); t.innerHTML = html; return t.content; }, rowOf = n => n.nodeType === 1 && n.classList.contains('sr') ? n.firstElementChild?.firstChild?.textContent ?? '' : '';
+function unfold(e, back) { const p = getComputedStyle(e).paddingTop, f = { height: ['0px', e.offsetHeight + 'px'], minHeight: ['0px', '0px'], paddingBlock: ['0px', p], opacity: [0, 1], overflow: ['clip', 'clip'] }; return e.animate(f, { duration: 190, easing: 'cubic-bezier(.2, .8, .2, 1)', direction: back ? 'reverse' : 'normal', fill: back ? 'both' : 'none' }); }
+function leave(e) { if (still.matches || !rowOf(e)) return e.remove(); e.dataset.leaving = 1; e.inert = true; const end = () => e.remove(); unfold(e, true).finished.then(end, end); }
+function morph(a, b) {
+  for (const x of [...a.attributes]) if (!b.hasAttribute(x.name)) a.removeAttribute(x.name); for (const x of b.attributes) if (a.getAttribute(x.name) !== x.value) a.setAttribute(x.name, x.value); if (a.tagName === 'INPUT' && a.value !== b.value) a.value = b.value;
+  const count = new Map(); for (const n of b.childNodes) { const r = rowOf(n); if (r) count.set(r, (count.get(r) ?? 0) + 1); } for (const o of [...a.children]) { const r = rowOf(o); if (!r || o.dataset.leaving) continue; const n = count.get(r) ?? 0; if (n) count.set(r, n - 1); else leave(o); }
+  let at = a.firstChild; for (const n of [...b.childNodes]) {
+    while (at?.dataset?.leaving) at = at.nextSibling; const r = rowOf(n);
+    if (!at || at.nodeName !== n.nodeName || rowOf(at) !== r) { a.insertBefore(n, at); if (r && !still.matches) unfold(n); continue; }
+    if (at.nodeType === 1) morph(at, n); else if (at.data !== n.data) at.data = n.data; at = at.nextSibling;
+  }
+  while (at) { const o = at; at = at.nextSibling; if (!o.dataset?.leaving) o.remove(); }
+}
+/* a new page around the one part that stays where it is */
+function putAround(sel, html) { const t = made(html), n = $(sel, t), o = $(`#page > ${sel}`); if (!n || o?.dataset.of !== n.dataset.of) return $('#page').replaceChildren(t); morph(o, n); const l = [...t.childNodes], i = l.indexOf(n); [...$('#page').childNodes].forEach(c => { if (c !== o) c.remove(); }); o.before(...l.slice(0, i)); o.after(...l.slice(i + 1)); }
+/* as wide as the longest thing it can say, so that nothing beside it moves */
+const wide = (id, all) => `<span class="wide1"><span id="${id}"></span>${all.map(t => `<i aria-hidden="true">${t}</i>`).join('')}</span>`;
 /* redraw a grid without its pictures blinking; with move on, cards glide to their new place */
 function regrid(fn, move) {
   const was = new Map($$('#page .card').map(c => [c.dataset.id, [$('.shot', c), move && c.getBoundingClientRect()]])), f = document.activeElement?.closest?.('#page .card')?.dataset.id, fa = f && document.activeElement.dataset.act; fn();
@@ -205,7 +223,7 @@ function render() {
   if (S.firstrun) firstRun(); else ({ library, discover, playlists, settings })[v](); note(); $('#page').scrollTop = S.y[spot()] ?? 0; $('#win').dataset.pics = S.size; paintNow(); mica(); lift();
 }
 const spot = () => inPl() ? 'pl' : S.view === 'discover' && S.by ? 'by' : S.view, keepSpot = () => { if (S.view !== 'settings') S.y[spot()] = $('#page').scrollTop; };          // every page comes back where it was left; Settings starts at its top
-const arrive = () => { if (!still.matches) $('#page').animate({ opacity: [0, 1], translate: ['0 8px', '0 0'] }, { duration: 170, easing: 'cubic-bezier(.2, .8, .2, 1)' }); };
+const arrive = (e = $('#page')) => { if (!still.matches) e.animate({ opacity: [0, 1], translate: ['0 8px', '0 0'] }, { duration: 170, easing: 'cubic-bezier(.2, .8, .2, 1)' }); };
 /* one level back: the mouse's back button and Alt + Left */
 function outOne() { if (!$('#pop').hidden) return closePop(); if (!$('#modal').hidden) return closeModal(); if (!$('#sheet').hidden) return closeSheet(); if (inPl()) return A.allpl(); if (S.view === 'discover' && S.by) return A.allby(); if (S.view === 'settings') go('library'); }
 const go = v => { keepSpot(); if (spot() === v) S.y[v] = 0; if (S.view === v) S.pl = null; S.by = ''; S.view = v; render(); arrive(); $('#page').focus({ preventScroll: true }); };        // pressing the tab you're on goes to its top

@@ -29,7 +29,7 @@ const UINT kCopy = (UINT)_wtoi(Env(L"BACKDROP_COPY_MS", L"3000").c_str());      
 const UINT kMinute = (UINT)_wtoi(Env(L"BACKDROP_MINUTE_MS", L"60000").c_str());    // how long a playlist's minute lasts
 constexpr UINT kSettle = 120, kRest = 1500; const UINT kGiveUp = (UINT)_wtoi(Env(L"BACKDROP_GIVEUP_MS", L"15000").c_str());          // no picture by then: once more, and then it is given up
 constexpr UINT WM_TRAY = WM_APP + 1, WM_ASK = WM_APP + 3;                           // WM_ASK: how things stand, for the tests
-enum Timer : UINT_PTR { T_LOOK = 1, T_PARK, T_FADE, T_DESK, T_SLOW, T_RETRY, T_SURE, T_SAVE, T_COPY, T_REST, T_SWAP, T_ROUND, T_ICONS, T_PAINT, T_POINTER, T_ONCE };
+enum Timer : UINT_PTR { T_LOOK = 1, T_PARK, T_FADE, T_DESK, T_SLOW, T_RETRY, T_SURE, T_SAVE, T_COPY, T_REST, T_SWAP, T_ROUND, T_ICONS, T_PAINT, T_POINTER };
 
 struct Paper { std::wstring id, title, file, list; };                               // list: the playlist it was shown by, if any
 using Settings = std::map<std::string, std::string>;
@@ -513,17 +513,17 @@ void Menu(POINT at) {
   if (c == 2) Toggle(); else if (c == 4) Turn(!g_on); else if (c == 5) DestroyWindow(g_me); else if (c == 6) OpenWindow(); else if (c == 7) Step(1); else if (c == 8) Back(); else if (c >= 100 && c - 100 < g_lists.size()) PlayList(g_lists[c - 100]);
 }
 /* ---------- the small panel: a click on the icon ---------- */
-ULONGLONG g_noPanel = 0, g_clicked = 0; bool g_panelWas = false; HANDLE g_panelProc = nullptr; POINT g_clickAt{};        // a double-click opens the window and nothing else; a click while the panel is open only closes it
-constexpr UINT kOnce = 250;                                                        // so long a click waits for a second one
-void OpenPanel(POINT at, bool keys) {
-  if (GetTickCount64() - g_noPanel < 700) return; std::wstring f = Ours(L"Backdrop Panel.exe"), a = L"\"" + f + L"\" " + std::to_wstring(at.x) + L" " + std::to_wstring(at.y) + (keys ? L" keys" : L""); HANDLE p = Spawn(f, a, g_job);
+ULONGLONG g_noPanel = 0, g_clicked = 0; bool g_panelWas = false; HANDLE g_panelProc = nullptr;        // a double-click opens the window and nothing else; a click while the panel is open only closes it
+constexpr UINT kOnce = 300;                                                        // so long a click waits for a second one
+void OpenPanel(POINT at, bool keys, ULONGLONG due = 0) {                             // due: it gets ready at once, but shows itself only then
+  if (GetTickCount64() - g_noPanel < 700) return; std::wstring f = Ours(L"Backdrop Panel.exe"), a = L"\"" + f + L"\" " + std::to_wstring(at.x) + L" " + std::to_wstring(at.y) + (keys ? L" keys" : L"") + (due ? L" due " + std::to_wstring(due) : L""); HANDLE p = Spawn(f, a, g_job);
   if (!p) { Log(L"the panel could not start (%lu)", GetLastError()); return OpenWindow(); } AllowSetForegroundWindow(GetProcessId(p)); if (g_panelProc) CloseHandle(g_panelProc); g_panelProc = p; if (!IsWindow(g_panel)) g_panel = nullptr;
 }
 void Twice() {                                                                     // a panel that is still starting hasn't said hello yet: it may just as well stop, it keeps nothing
-  g_noPanel = GetTickCount64(); g_clicked = 0; g_panelWas = false; KillTimer(g_me, T_ONCE); if (g_panel && IsWindow(g_panel)) PostMessage(g_panel, WM_CLOSE, 0, 0); else if (g_panelProc) TerminateProcess(g_panelProc, 0); OpenWindow();
+  g_noPanel = GetTickCount64(); g_clicked = 0; g_panelWas = false; if (g_panel && IsWindow(g_panel)) PostMessage(g_panel, WM_CLOSE, 0, 0); else if (g_panelProc) TerminateProcess(g_panelProc, 0); OpenWindow();
 }
 void TrayClick(POINT at) {                                                           // Windows may say "double-click" for the second one, or just "click" again
-  ULONGLONG t = GetTickCount64(); if (t - g_noPanel < 700) return; if (t - g_clicked <= GetDoubleClickTime()) return Twice(); g_clicked = t; g_clickAt = at; if (std::exchange(g_panelWas, false)) PostMessage(g_panel, WM_CLOSE, 0, 0); else SetTimer(g_me, T_ONCE, kOnce, nullptr);
+  ULONGLONG t = GetTickCount64(); if (t - g_noPanel < 700) return; if (t - g_clicked <= GetDoubleClickTime()) return Twice(); g_clicked = t; if (std::exchange(g_panelWas, false)) PostMessage(g_panel, WM_CLOSE, 0, 0); else OpenPanel(at, false, t + kOnce);
 }
 std::wstring Said() {                                                              // one line, in the same words as the bar in the window
   if (g_now.file.empty()) return L"Choose one in your library"; if (!g_on) return L"Your normal desktop picture is showing"; if (!g_trouble.empty()) return L"It can't be played"; bool live = IsLive(g_now.file); if (live && g_copy.proc && g_copy.of.id == g_now.id) return L"Recording it, " + std::to_wstring(g_copy.pct) + L"%";
@@ -576,7 +576,7 @@ void Order(const std::wstring& text) {
     size_t a = head.find(' '); std::string v = head.substr(0, a), r = a == std::string::npos ? "" : head.substr(a + 1); if (v != "tell" && v != "panel") Log(L"asked: %s", Widen(v).c_str());
     if (v == "open" || v.empty()) OpenWindow(); else if (v == "play" && !r.empty()) { std::wstring f = Widen(r); size_t s = f.rfind(L'\\') + 1; Play({L"f" + Hash(f), f.substr(s, f.rfind(L'.') - s), f}); } else if (v == "pause") Hold(true); else if (v == "resume") Hold(false); else if (v == "toggle") Toggle();
     else if (v == "playlist") { std::wstring name = Widen(r); for (auto& l : g_lists) if (!_wcsicmp(l.name.c_str(), name.c_str())) { PlayList(l); break; } } else if (v == "hour" && !kDesk.empty()) { g_testHour = atoi(r.c_str()); Round(); } else if (v == "game" && !kDesk.empty()) { g_game = r == "on"; Settle(); } else if (v == "type" && !kDesk.empty()) Typed();
-    else if (v == "mouse" && !kDesk.empty()) { g_fake.input++; if (r == "move") g_fake.at.x += 40; g_fake.arrow |= r == "arrow"; if (r != "late" && r != "arrow") Moused(r == "move" ? 40 : r == "nudge" ? 2 : 0, r == "left" ? 1 : r == "middle" ? 2 : r == "right" ? 3 : 0); }        // late: Windows knows of it, but the pointer hasn't moved yet and no message has come
+    else if (v == "mouse" && !kDesk.empty()) { if (r == "move") g_fake.at.x += 40; if (r == "nudge") g_fake.at.x ^= 2; g_fake.arrow |= r == "arrow"; g_fake.tap |= r == "hold"; if (r == "hold" || r == "let") g_fake.held = r == "hold"; if (r != "arrow" && r != "hold" && r != "let") Moused(r == "move" ? 40 : r == "nudge" ? 2 : 0, r == "left" ? 1 : r == "middle" ? 2 : r == "right" ? 3 : 0); }
     else if (v == "next") Step(1); else if (v == "prev") Back(); else if (v == "off") Turn(false); else if (v == "on") Turn(true); else if (v == "exit") DestroyWindow(g_me); else if (v == "set") { size_t b = r.find(' '); Set(r.substr(0, b), b == std::string::npos ? "" : r.substr(b + 1)); }
     else if (v == "panel") { HWND p = (HWND)_strtoui64(r.c_str(), nullptr, 10); if (!p) { if (!kDesk.empty()) OpenPanel({}, r == "keys"); return; } g_panel = p; g_panelTold = false; std::string s = PanelState(); COPYDATASTRUCT d{0x4246, (DWORD)s.size(), s.data()}; DWORD_PTR x; SendMessageTimeout(p, WM_COPYDATA, (WPARAM)g_me, (LPARAM)&d, SMTO_ABORTIFHUNG, 1000, &x); return; }
     else if (v == "tell") { g_window = (HWND)_strtoui64(r.c_str(), nullptr, 10); g_told = false; std::string s = State(); COPYDATASTRUCT d{0x4245, (DWORD)s.size(), s.data()}; DWORD_PTR x; SendMessageTimeout(g_window, WM_COPYDATA, (WPARAM)g_me, (LPARAM)&d, SMTO_ABORTIFHUNG, 1000, &x); return; }        // it is waiting for exactly this
@@ -586,13 +586,13 @@ void Order(const std::wstring& text) {
 
 LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   if (m == g_shellHook && g_shellHook) { UINT c = (UINT)w & 0x7fff; if (c == HSHELL_WINDOWCREATED || c == HSHELL_WINDOWDESTROYED || c == HSHELL_WINDOWACTIVATED || c == HSHELL_GETMINRECT || c == 16) LookSoon(); return 0; }
-  if (m == g_taskbarCreated && g_taskbarCreated) { Log(L"Explorer restarted"); g_icons = {}; AddTray(); for (auto& s : g_screens) s->still = nullptr; SetTimer(h, T_DESK, 200, nullptr); return 0; }
+  if (m == g_taskbarCreated && g_taskbarCreated) { Log(L"Explorer restarted"); IconsAnew(); AddTray(); for (auto& s : g_screens) s->still = nullptr; SetTimer(h, T_DESK, 200, nullptr); return 0; }
   switch (m) {
     case WM_BD_PLAYER: OnPlayer(w, l); return 0;
     case WM_BD_COPY: if (l == kSeen) { if (g_copy.proc && g_copy.id == w && g_copy.of.id == g_now.id) { Fresh(); Settle(); } } else if (g_copy.proc && g_copy.id == w && g_copy.pct != (int)l) { g_copy.pct = (int)l; Changed(); } return 0;
     case WM_HOTKEY: if (w >= 1 && w <= _countof(kKeys)) { std::string k = kKeys[w - 1]; Log(L"shortcut: %s", Widen(k).c_str()); if (k == "next") Step(1); else if (k == "prev") Back(); else if (k == "pause") Toggle(); else if (k == "open") OpenWindow(); else if (k == "mute") Set("sound", Get("sound") == "1" ? "0" : "1"); else if (k == "icons") Set("icons", NoIcons() ? Get("icons") : "hide"); else Turn(!g_on); Changed(); } return 0;
     case WM_TIMER:
-      switch (w) { case T_LOOK: Look(); break; case T_PARK: KillTimer(h, T_PARK); for (auto& s : g_screens) if (!Wanted(*s)) Park(*s); break; case T_FADE: Faded(); break; case T_SLOW: Slow(); break; case T_SURE: Look(); break; case T_ROUND: Round(); break; case T_ICONS: IconsTick(); break; case T_PAINT: Paint(); break; case T_POINTER: PointerTick(); break; case T_ONCE: KillTimer(h, T_ONCE); OpenPanel(g_clickAt, false); break; case T_SAVE: Save(); break; case T_COPY: Copy(); break;
+      switch (w) { case T_LOOK: Look(); break; case T_PARK: KillTimer(h, T_PARK); for (auto& s : g_screens) if (!Wanted(*s)) Park(*s); break; case T_FADE: Faded(); break; case T_SLOW: Slow(); break; case T_SURE: Look(); break; case T_ROUND: Round(); break; case T_ICONS: IconsTick(); break; case T_PAINT: Paint(); break; case T_POINTER: PointerTick(); break; case T_SAVE: Save(); break; case T_COPY: Copy(); break;
         case T_REST: KillTimer(h, T_REST); if (IsPicture(Source())) for (auto& s : g_screens) if (!s->next) Park(*s); break; case T_SWAP: KillTimer(h, T_SWAP); Fresh(); Settle(); break;
         case T_RETRY: KillTimer(h, T_RETRY); if (!Desk()) SetTimer(h, T_DESK, 500, nullptr); else Settle(); break;
         case T_DESK: if (Desk()) { KillTimer(h, T_DESK); Screens(); Look(); Settle(); } break; } return 0;
@@ -614,7 +614,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_TIMECHANGE: Round(); return 0;
     case WM_INPUT: OnInput((HRAWINPUT)l); break;                                   // and Windows tidies up after it
     case WM_ENDSESSION: if (w) { ShowPointer(true); Save(); } return 0;
-    case WM_DESTROY: ShowPointer(true); if (g_icons.solid != g_icons.full) Solid(g_icons.full); if (!g_paint.what.empty()) Unpaint(g_paint.what); Save(); Keys(false); if (g_window) PostMessage(g_window, WM_CLOSE, 0, 0); if (g_tray.cbSize) Shell_NotifyIcon(NIM_DELETE, &g_tray); for (auto& s : g_screens) { for (auto* q : {&s->now, &s->next}) if (*q) (*q)->Quit(); DropStill(*s); } PostQuitMessage(0); return 0;
+    case WM_DESTROY: ShowPointer(true); IconsBack(); if (!g_paint.what.empty()) Unpaint(g_paint.what); Save(); Keys(false); if (g_window) PostMessage(g_window, WM_CLOSE, 0, 0); if (g_tray.cbSize) Shell_NotifyIcon(NIM_DELETE, &g_tray); for (auto& s : g_screens) { for (auto* q : {&s->now, &s->next}) if (*q) (*q)->Quit(); DropStill(*s); } PostQuitMessage(0); return 0;
   }
   return DefWindowProc(h, m, w, l);
 }

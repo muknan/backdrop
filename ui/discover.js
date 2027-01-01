@@ -52,7 +52,7 @@ const gotText = id => { const g = S.got[id]; return g === 'ask' ? 'Subscribingâ€
 const dsub = d => S.got[d.id] !== undefined ? gotText(d.id) : owned(d.id) ? 'In your library' : `${d.type}<span class="nw"> Â· ${subs(d.subs)} subscriber${d.subs === 1 ? '' : 's'}</span>`;
 function discover() {
   if (!S.key) return keySetup(); if (S.by) return artist();
-  $('#page').innerHTML = `<div class="head"><div class="ttl"><h1>Discover</h1><span class="mut" id="fs"></span></div><div class="tools">${searchBox('dq', S.dq, 'Search the Workshop')}<button class="btn" data-act="dsort" aria-haspopup="menu" aria-label="Sort by"><span id="dl"></span>${ic(I.down)}</button>${filterBtn(S.df)}</div></div><div id="res"></div>`; look();
+  $('#page').innerHTML = `<div class="head"><div class="ttl"><h1>Discover</h1><span class="mut" id="fs"></span></div><div class="tools">${searchBox('dq', S.dq, 'Search the Workshop')}<button class="btn" data-act="dsort" aria-haspopup="menu" aria-label="Sort by">${wide('dl', Object.values(DS))}${ic(I.down)}</button>${filterBtn(S.df)}</div></div><div id="res"></div>`; look();
 }
 const backTo = () => ({ library: 'Library', playlists: 'Playlists' }[S.byFrom] ?? 'Discover');
 function artist() {

@@ -42,9 +42,12 @@ Run `Backdrop.exe`. Its window opens, and afterwards it sits by the clock.
   you move the mouse or click the desktop. The mouse pointer can go too, while the mouse rests or while you type. It can
   also give Windows the wallpaper's colour and put the same picture on the lock screen. All of it starts switched off,
   and your own colour and picture come back when you switch it off again.
+- **Fading icons** stay while you use them: while a button is held, a name is typed or the desktop's menu is open. For
+  that, Backdrop looks whether a mouse button or an arrow key was pressed while the desktop can be seen, and any other
+  key only while the desktop itself is in front.
 - **Hiding the pointer** is Windows' own doing, so it works in every app and comes back with the first movement or
   click. Games and other full screen apps are left alone. To notice typing, Backdrop hears that a key was pressed, only
-  while that switch is on and the pointer can be seen. Which key it was is never kept or written down.
+  while that switch is on and the pointer can be seen. In both cases, which key it was is never kept or written down.
 
 It can also be told what to do from a script:
 

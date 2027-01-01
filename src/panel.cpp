@@ -18,7 +18,7 @@ namespace {
 constexpr float kWide = 320, kPad = 12, kIn = kWide - 2 * kPad, kTall = kIn / 2;
 constexpr UINT_PTR T_SETTING = 1, T_AGAIN = 2, T_AWAY = 3;
 const bool g_test = !Env(L"BACKDROP_TEST_DESKTOP", L"").empty(); const std::wstring kCtl = Env(L"BACKDROP_NAME", L"BackdropController");
-HWND g_me; RECT g_at{}; UINT g_dpi = 96; bool g_closing = false, g_moving = false; ULONGLONG g_since = 0;
+HWND g_me; RECT g_at{}; UINT g_dpi = 96; bool g_closing = false, g_moving = false; double g_since = 0;
 ComPtr<ID2D1Factory> g_d2d; ComPtr<IDWriteFactory> g_write; ComPtr<IWICImagingFactory> g_wic; ComPtr<ID2D1DCRenderTarget> g_rt; ComPtr<ID2D1SolidColorBrush> g_ink; ComPtr<ID2D1Bitmap> g_pic;
 ComPtr<IDWriteTextFormat> g_bold, g_small, g_text, g_icon; ComPtr<IDWriteTextLayout> g_title, g_said;
 
@@ -27,12 +27,13 @@ struct Ink { UINT rgb; float a; }; struct Colours { Ink panel, t1, t2, t3, soft,
 struct Button { HWND h; const wchar_t* order; bool hot; } g_b[5]{{nullptr, L"prev"}, {nullptr, L"toggle"}, {nullptr, L"next"}, {nullptr, L"open"}, {nullptr, L"off"}};
 enum { PREV, PLAY, NEXT, OPEN, OFF };
 
+double Exactly() { static const double f = [] { LARGE_INTEGER q; QueryPerformanceFrequency(&q); return 1000. / (double)q.QuadPart; }(); LARGE_INTEGER t; QueryPerformanceCounter(&t); return (double)t.QuadPart * f; }        // ms. GetTickCount stands still for 16 of them at a time, and that shows
 int Px(float v) { return (int)std::lround(v * (float)g_dpi / 96); }
 HWND Controller() { return FindWindow(kCtl.c_str(), nullptr); }
 bool Ask(const std::wstring& s) {
   HWND h = Controller(); if (!h) return false; DWORD pid; GetWindowThreadProcessId(h, &pid); AllowSetForegroundWindow(pid); COPYDATASTRUCT c{0x4244, (DWORD)(s.size() + 1) * 2, (void*)s.data()}; DWORD_PTR r = 0; return SendMessageTimeout(h, WM_COPYDATA, (WPARAM)g_me, (LPARAM)&c, SMTO_ABORTIFHUNG, 3000, &r) && r;
 }
-void Close() { if (g_closing) return; g_closing = true; g_moving = true; g_since = GetTickCount64(); }
+void Close() { if (g_closing) return; g_closing = true; g_moving = true; g_since = Exactly(); }
 void Hear() { if (!Ask(L"panel " + std::to_wstring((UINT64)g_me))) Close(); }
 
 /* ---------- colours: the same as the window's ---------- */
@@ -97,7 +98,7 @@ void DrawButton(const DRAWITEMSTRUCT& d) {
 /* ---------- the window ---------- */
 float Ease(float t) { float lo = 0, hi = 1, u = t; for (int i = 0; i < 20; i++) { u = (lo + hi) / 2; float x = 3 * (1 - u) * (1 - u) * u * .2f + 3 * (1 - u) * u * u * .2f + u * u * u; (x < t ? lo : hi) = u; } return 3 * (1 - u) * (1 - u) * u * .8f + 3 * (1 - u) * u * u + u * u * u; }
 void Slide() {                                                                     // sliding up as it opens, and a little down as it goes
-  BOOL calm = TRUE; SystemParametersInfo(SPI_GETCLIENTAREAANIMATION, 0, &calm, 0); float most = g_closing ? 150.f : 180.f, t = calm ? std::min(1.f, (float)(GetTickCount64() - g_since) / most) : 1, e = Ease(t); if (t >= 1) { g_moving = false; if (g_closing) { DestroyWindow(g_me); return; } }
+  BOOL calm = TRUE; SystemParametersInfo(SPI_GETCLIENTAREAANIMATION, 0, &calm, 0); float most = g_closing ? 150.f : 180.f, t = calm ? std::min(1.f, (float)(Exactly() - g_since) / most) : 1, e = Ease(t); if (t >= 1) { g_moving = false; if (g_closing) { DestroyWindow(g_me); return; } }
   SetLayeredWindowAttributes(g_me, 0, (BYTE)std::lround(255 * (g_closing ? 1 - t : e)), LWA_ALPHA); SetWindowPos(g_me, nullptr, g_at.left, g_at.top + Px(g_closing ? 10 * e : 14 * (1 - e)), g_at.right - g_at.left, g_at.bottom - g_at.top, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 LRESULT CALLBACK ButtonProc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -142,8 +143,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR words, int) {
   g_me = CreateWindowEx(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_CONTROLPARENT | (g_test ? WS_EX_NOACTIVATE : 0), wc.lpszClassName, L"Backdrop", WS_POPUP | WS_CLIPCHILDREN, at.x, at.y, 0, 0, nullptr, nullptr, inst, nullptr); if (!g_me) return 1; SetLayeredWindowAttributes(g_me, 0, 0, LWA_ALPHA); Place(at); if (!Tools()) return 1;
   int round = 2; BOOL no = TRUE; DwmSetWindowAttribute(g_me, DWMWA_WINDOW_CORNER_PREFERENCE, &round, sizeof round); DwmSetWindowAttribute(g_me, DWMWA_TRANSITIONS_FORCEDISABLED, &no, sizeof no);
   const wchar_t* names[]{L"Previous wallpaper", L"Pause", L"Next wallpaper", L"Open Backdrop", L"Turn off"}; for (int i = 0; i <= OFF; i++) { g_b[i].h = CreateWindowEx(0, L"BUTTON", names[i], WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW | (i == 0 ? WS_GROUP : 0), 0, 0, 0, 0, g_me, (HMENU)(INT_PTR)(100 + i), inst, nullptr); SetWindowLongPtr(g_b[i].h, GWLP_WNDPROC, (LONG_PTR)ButtonProc); }
-  SendMessage(g_me, WM_CHANGEUISTATE, MAKEWPARAM(keys ? UIS_CLEAR : UIS_SET, UISF_HIDEFOCUS), 0); g_moving = true; g_since = GetTickCount64(); Hear(); if (g_heard.empty()) return 1;
-  g_since = GetTickCount64(); Slide(); ShowWindow(g_me, g_test ? SW_SHOWNOACTIVATE : SW_SHOW); if (!g_test) { SetForegroundWindow(g_me); SetFocus(g_b[g_show.has && IsWindowEnabled(g_b[PLAY].h) ? PLAY : OPEN].h); } UpdateWindow(g_me); g_since = GetTickCount64(); SetTimer(g_me, T_AGAIN, 15000, nullptr); if (!g_test && GetForegroundWindow() != g_me) SetTimer(g_me, T_AWAY, 60, nullptr);        // without the focus nobody tells it about a click elsewhere
+  SendMessage(g_me, WM_CHANGEUISTATE, MAKEWPARAM(keys ? UIS_CLEAR : UIS_SET, UISF_HIDEFOCUS), 0); g_moving = true; g_since = Exactly(); Hear(); if (g_heard.empty()) return 1;
+  const wchar_t* d = wcsstr(words, L"due "); for (ULONGLONG due = d ? std::min(_wcstoui64(d + 4, nullptr, 10), GetTickCount64() + 1000) : 0, t; !g_closing && (t = GetTickCount64()) < due;) { MsgWaitForMultipleObjects(0, nullptr, FALSE, (DWORD)(due - t), QS_ALLINPUT); for (MSG m; PeekMessage(&m, nullptr, 0, 0, PM_REMOVE);) { if (m.message == WM_QUIT) return 0; DispatchMessage(&m); } } if (g_closing) return 0;        // ready, but a second click may still come
+  g_since = Exactly(); Slide(); ShowWindow(g_me, g_test ? SW_SHOWNOACTIVATE : SW_SHOW); if (!g_test) { SetForegroundWindow(g_me); SetFocus(g_b[g_show.has && IsWindowEnabled(g_b[PLAY].h) ? PLAY : OPEN].h); } UpdateWindow(g_me); g_since = Exactly(); SetTimer(g_me, T_AGAIN, 15000, nullptr); if (!g_test && GetForegroundWindow() != g_me) SetTimer(g_me, T_AWAY, 60, nullptr);        // without the focus nobody tells it about a click elsewhere
   for (MSG m;;) {
     while (PeekMessage(&m, nullptr, 0, 0, PM_REMOVE)) { if (m.message == WM_QUIT) return 0; if (!IsDialogMessage(g_me, &m)) { TranslateMessage(&m); DispatchMessage(&m); } }
     if (g_moving) { Slide(); if (FAILED(DwmFlush())) Sleep(8); } else WaitMessage();

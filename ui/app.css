@@ -144,7 +144,7 @@ mark { background: none; color: var(--accent); font-weight: 600; }
 .cats { display: grid; gap: 3px; position: sticky; top: 0; margin-left: -12px; } .cats button { min-height: 36px; padding: 0 12px; border-radius: 5px; display: flex; align-items: center; gap: 12px; text-align: left; position: relative; white-space: nowrap; } .cats button:hover { background: var(--layer2); }
 .cats [aria-current=page] { background: var(--layer2); font-weight: 600; } .cats [aria-current=page]::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--accent); }
 .secs h2 { margin: 4px 0 12px; } .secs h3 { font: 600 14px/20px var(--font); margin: 24px 0 8px; } .lead { margin: -6px 0 12px; }
-.vol { display: flex; align-items: center; gap: 12px; width: 230px; } .vol output { width: 40px; text-align: right; font-variant-numeric: tabular-nums; } [data-off] { opacity: .42; }
+.vol { display: flex; align-items: center; gap: 12px; width: 230px; transition: opacity .15s; } .vol output { width: 40px; text-align: right; font-variant-numeric: tabular-nums; } [data-off] { opacity: .42; }
 .hr { display: flex; align-items: center; gap: 16px; padding: 10px 0; } .hr + .hr { border-top: 1px solid var(--line); } .hr div { flex: 1; min-width: 0; overflow-wrap: anywhere; } .hr small { display: block; font-size: 12px; line-height: 17px; color: var(--t3); }
 .sheetl { border-radius: 7px; background: var(--layer); border: 1px solid var(--line); }
 .sr { display: flex; align-items: center; gap: 10px 20px; padding: 13px 16px; min-height: 60px; flex-wrap: wrap; } .sr + .sr { border-top: 1px solid var(--line); }
@@ -224,4 +224,5 @@ img:not([src]) { visibility: hidden; } .wallx img:not([src]) { visibility: visib
 .tail { margin-top: 26px; font-size: 13px; color: var(--t3); display: grid; gap: 6px; } .tail p { margin: 0; }
 .sr .warnt { color: var(--warn); }
 .np:disabled { opacity: 1; }
-body:not(.ready) :is(#now, #tabs, #gear) { visibility: hidden; }
+body:not(.ready) :is(#now, #tabs, #gear) { visibility: hidden; } body.ready :is(#page, #now, #tabs, #gear) { animation: fade .18s; }          /* all of it comes together */
+.wide1 { display: inline-grid; justify-items: start; } .wide1 > * { grid-area: 1 / 1; } .wide1 > i { visibility: hidden; height: 0; overflow: hidden; font-style: normal; }
