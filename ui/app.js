@@ -3,18 +3,18 @@
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const ic = c => `<i class="ic" aria-hidden="true">&#x${c};</i>`;
-const I = { play: 'F5B0', pause: 'F8AE', prev: 'E892', next: 'E893', heart: 'EB51', heartOn: 'EB52', more: 'E712', search: 'E721', x: 'E711', check: 'E73E', add: 'E710', down: 'E70D', vol: 'E767', mute: 'E74F', del: 'E74D', info: 'E946', globe: 'E774', power: 'E7E8', hide: 'ED1A', filter: 'E71C', warn: 'E7BA', left: 'E76B', right: 'E76C', folder: 'E8B7', copy: 'E8C8', all: 'E8B3', back: 'E72B', list: 'E90B', edit: 'E70F', person: 'E77B', eye: 'E7B3', offline: 'F384' };
+const I = { play: 'F5B0', pause: 'F8AE', prev: 'E892', next: 'E893', heart: 'EB51', heartOn: 'EB52', more: 'E712', search: 'E721', x: 'E711', check: 'E73E', add: 'E710', down: 'E70D', vol: 'E767', mute: 'E74F', del: 'E74D', info: 'E946', globe: 'E774', power: 'E7E8', hide: 'ED1A', filter: 'E71C', warn: 'E7BA', left: 'E76B', right: 'E76C', folder: 'E8B7', copy: 'E8C8', all: 'E8B3', back: 'E72B', list: 'E90B', edit: 'E70F', person: 'E77B', eye: 'E7B3', offline: 'F384', get: 'E896' };
 const plural = (n, one, many = one + 's') => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
 const short = (t, n = 44) => t.length > n ? t.slice(0, n).trimEnd() + '…' : t;
 const still = matchMedia('(prefers-reduced-motion: reduce)');
-const S = { view: 'library', now: null, setting: null, on: false, playing: false, q: '', sort: 'recent', favOnly: false, lf: F0(), size: 'm', favs: new Set(), hidden: new Set(), bad: new Map(), sec: 'general', wp: {}, adj: false, y: {}, firstrun: false, noteOff: false, screens: [], looks: {}, version: '', keys: {}, rules: [], playlists: [], list: '', pl: null, key: false, dq: '', dsort: 'trend', qsort: null, df: F0(), dfit: true, by: '', byFrom: 'discover', got: {}, hid: new Map(), hidBy: new Map() };
+const S = { view: 'library', now: null, setting: null, on: false, playing: false, q: '', sort: 'recent', favOnly: false, lf: F0(), size: 'm', favs: new Set(), hidden: new Set(), bad: new Map(), sec: 'general', wp: {}, adj: false, y: {}, firstrun: false, noteOff: false, screens: [], looks: {}, version: '', keys: {}, rules: [], playlists: [], list: '', pl: null, key: false, dq: '', dsort: 'trend', qsort: null, df: F0(), dfit: true, by: '', byFrom: 'discover', got: {}, hid: new Map(), hidBy: new Map(), left: new Map(), leaving: '' };
 let jobs = {};
 const later = (k, ms, fn) => { clearTimeout(jobs[k]); jobs[k] = setTimeout(fn, ms); };
 
 /* ---------- starting ---------- */
 function boot(d) {
   const own = parse(d.own); S.looks = d.looks; S.screens = d.screens; S.version = d.version; S.engine = d.engine; S.key = d.key; screenShape(); maxed(d.max); S.df.min = sharpMin();          // as sharp as this screen can show, until he says otherwise
-  if (own) { S.favs = new Set(own.favs ?? []); S.hidden = new Set(own.hidden ?? []); if (SORTS[own.sort]) S.sort = own.sort; if (SIZES[own.size]) S.size = own.size; for (const k of ['hid', 'hidBy']) S[k] = new Map((Array.isArray(own[k]) ? own[k] : []).filter(x => Array.isArray(x) && /^\d+$/.test(x[0]))); OWN = (own.own ?? []).filter(w => w?.id && w.file && w.title); }
+  if (own) { S.favs = new Set(own.favs ?? []); S.hidden = new Set(own.hidden ?? []); if (SORTS[own.sort]) S.sort = own.sort; if (SIZES[own.size]) S.size = own.size; for (const k of ['hid', 'hidBy', 'left']) S[k] = new Map((Array.isArray(own[k]) ? own[k] : []).filter(x => Array.isArray(x) && /^\d+$/.test(x[0]))); OWN = (own.own ?? []).filter(w => w?.id && w.file && w.title); }
   build(d.items, d.cache); S.firstrun = !own && LIB.length > 0; if (!own) S.bring = d.config; if (d.lists === null) { bringLists(d.config); S.brought = !!own; } else { readLists(d.lists); syncLists.t = d.lists; } check();
 }
 /* the first picture waits for both: what is on this PC, and what the controller is doing */
@@ -147,7 +147,7 @@ function wmenu(a, id) {
 function moreItems(id) {                                 // the same lower half in a card's menu and in the details sheet
   const w = get(id), listed = w !== GHOST;
   return (sheetId === id && listed ? mi('Make a copy with these settings…', () => copyWp(id), { ic: I.copy }) + mi('Use these settings for all…', () => forAll(id), { ic: I.all }) + '<hr>' : '') + (w.steam ? mi('Open on Steam', () => say('steam', w.steam), { ic: I.globe }) : '') + mi('Show in File Explorer', () => say('reveal', w.file), { ic: I.folder })
-    + (!listed ? '' : w.base ? mi('Delete this copy', () => drop(id), { ic: I.del, bad: 1 }) : w.steam ? mi('Hide from library', () => hide(id), { ic: I.hide }) : mi('Remove from library', () => drop(id), { ic: I.x }));
+    + (!listed ? '' : w.base ? mi('Delete this copy', () => drop(id), { ic: I.del, bad: 1 }) : w.steam ? mi('Hide from library', () => hide(id), { ic: I.hide }) + mi('Remove…', () => removeIt(id), { ic: I.del, bad: 1 }) : mi('Remove from library', () => drop(id), { ic: I.x }));
 }
 
 /* ---------- menus, dialogs, notices ---------- */
@@ -171,12 +171,13 @@ function dialog(o) {
   if (o.bad) $('#modal [data-act=mx]').focus(); else $('#dk').focus(); if (o.alt) $('#da').onclick = () => { closeModal(); o.altFn(); }; $('#dk').onclick = () => { closeModal(); o.fn(); };
 }
 let tEnd = 0, tLeft = 0;
-function toast(msg, act, ms = 5000, passing) {               // passing: untrue as soon as the next try works, so settled() takes it away
-  const t = $('#toast'); t.hidden = true; t.dataset.passing = passing ? 1 : ''; t.innerHTML = `<span>${esc(msg)}</span>${act ? '<button class="btn">' + act.label + '</button>' : ''}<button class="ib" aria-label="Dismiss">${ic(I.x)}</button>`; void t.offsetWidth; t.hidden = false;
-  if (act) $('.btn', t).onclick = () => { hideToast(); act.fn(); }; $('.ib', t).onclick = hideToast;
+let gone = null;
+function toast(msg, act, ms = 5000, passing, end) {          // passing: untrue as soon as the next try works, so settled() takes it away; end: runs once it is gone, unless its button was pressed
+  hideToast(); gone = end; const t = $('#toast'); t.dataset.passing = passing ? 1 : ''; t.innerHTML = `<span>${esc(msg)}</span>${act ? '<button class="btn">' + act.label + '</button>' : ''}<button class="ib" aria-label="Dismiss">${ic(I.x)}</button>`; void t.offsetWidth; t.hidden = false;
+  if (act) $('.btn', t).onclick = () => { gone = null; hideToast(); act.fn(); }; $('.ib', t).onclick = hideToast;
   tLeft = ms; run(); t.onpointerenter = t.onfocus = pauseT; t.onpointerleave = run; hold();
 }
-const hideToast = () => { clearTimeout(jobs.toast); $('#toast').hidden = true; };
+const hideToast = () => { clearTimeout(jobs.toast); $('#toast').hidden = true; const f = gone; gone = null; f?.(); };
 const settled = () => { if ($('#toast').dataset.passing) hideToast(); };
 const pauseT = () => { clearTimeout(jobs.toast); tLeft = Math.max(1500, tEnd - Date.now()); };
 const run = () => { tEnd = Date.now() + tLeft; later('toast', tLeft, hideToast); };
@@ -252,6 +253,7 @@ document.addEventListener('keydown', e => {
   if (!$('#sheet').hidden && m.hidden && p.hidden && !typing && ['ArrowLeft', 'ArrowRight'].includes(e.key)) { e.preventDefault(); return sheetStep(e.key === 'ArrowRight' ? 1 : -1); }
   const c = document.activeElement?.closest?.('.card'); if (!c || typing) return;
   if (e.key.toLowerCase() === 'f' && !e.ctrlKey && m.hidden && !c.dataset.far) return fav(c.dataset.id);
+  if (e.key === 'Delete' && m.hidden && S.view === 'library') return get(c.dataset.id)?.steam && !get(c.dataset.id).base ? removeIt(c.dataset.id) : drop(c.dataset.id);
   if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) && m.hidden) { e.preventDefault(); A.more($('.more', c), c.dataset.id); return; }
   if (e.key.startsWith('Arrow')) { const r = $$('.card:not([hidden])', c.parentElement), i = r.indexOf(c), cols = r.filter(x => x.offsetTop === r[0].offsetTop).length, n = r[i + { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols }[e.key]]; if (n) { e.preventDefault(); $('.shot', n).focus(); n.scrollIntoView({ block: 'nearest' }); } }
 });

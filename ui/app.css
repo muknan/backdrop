@@ -107,7 +107,7 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 18px; height:
 .card.now .shot:focus-visible, .card.sel .shot:focus-visible { outline: 3px solid var(--t1); }
 .card.bad img { filter: grayscale(1) brightness(.6); }
 .card .ib { position: absolute; top: 7px; right: 7px; width: 32px; height: 32px; color: #fff; background: rgba(0, 0, 0, .58); opacity: 0; transition: opacity .15s, background .15s; }
-.card .ib.fav + .more { right: 45px; } .card .ib .ic { font-size: 14px; } .card .ib:hover { background: rgba(0, 0, 0, .82); }
+.card .ib.fav:not([hidden]) + .more { right: 45px; } .card .ib .ic { font-size: 14px; } .card .ib:hover { background: rgba(0, 0, 0, .82); }
 .card:hover .ib, .card:focus-within .ib, .card .ib[aria-expanded=true] { opacity: 1; }
 .card .ib.fav[aria-pressed=true] { opacity: 1; }                  /* the heart never moves; the dots appear beside it */
 .card h3 { font: 400 13px/18px var(--font); margin-top: 8px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }

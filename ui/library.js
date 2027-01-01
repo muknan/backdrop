@@ -20,7 +20,7 @@ function build(items, cache) {
 }
 
 /* ---------- what this window keeps ---------- */
-const store = () => say('save', JSON.stringify({ v: 1, favs: [...S.favs], hidden: [...S.hidden], sort: S.sort, size: S.size, own: OWN, hid: [...S.hid], hidBy: [...S.hidBy] }));
+const store = () => say('save', JSON.stringify({ v: 1, favs: [...S.favs], hidden: [...S.hidden], sort: S.sort, size: S.size, own: OWN, hid: [...S.hid], hidBy: [...S.hidBy], left: [...S.left] }));
 const all = () => [...OWN, ...LIB], nothing = () => !all().length;
 const get = id => OWN.find(w => w.id === id) ?? LIB.find(w => w.id === id) ?? (GHOST?.id === id ? GHOST : undefined);
 const known = p => { if (get(p.id)) return; GHOST = { id: p.id, title: p.title, file: p.file, type: PICTURES.test(p.file) ? 'Picture' : 'Video', genre: '', res: '', rating: '', added: 0, by: '' }; if (!F[p.file]) say('facts', p.file); };      // on the desktop, but not in the library
@@ -28,7 +28,7 @@ const fact = w => F[w?.file], keyOf = w => fact(w)?.key;
 const img = w => { const f = fact(w); return f?.has ? `https://pics.backdrop/${f.pic}` : ''; };
 const light = w => C?.light[keyOf(w)], missingFile = w => fact(w)?.ok === false && !light(w);
 const film = w => light(w) ? `https://copies.backdrop/${light(w)}` : fact(w)?.ok ? fact(w).url : '';
-const shows = w => !S.hidden.has(w.id) && (S.mature || w.rating !== 'Mature');
+const shows = w => !S.hidden.has(w.id) && !S.left.has(w.id) && (S.mature || w.rating !== 'Mature');
 
 /* ---------- pictures for the cards ---------- */
 let stillFor = [];
@@ -67,8 +67,10 @@ function drop(id) {                                                 // one of hi
   toast(w.base ? `Deleted the copy “${short(w.title)}”.` : `Removed “${short(w.title)}” from your library. The file is still there.`, { label: 'Undo', fn: () => { OWN = [...OWN.slice(0, at), w, ...OWN.slice(at)]; if (heart) S.favs.add(id); if (was) { S.wp[id] = was; sendWp(id); } store(); redraw(); } }, 6500);
 }
 function itemsIn(items, cache) {                                    // Steam brought or removed something while the window was open
-  const had = new Set([...LIB.map(w => w.id), ...LATER.ids]); build(items, cache); check(); const now = [...LIB, ...[...LATER.ids].map(id => ({ id, title: D.get(id)?.title ?? 'A wallpaper' }))].filter(w => !had.has(w.id)); if (!started) return; if (now.length) arrived(now); else if (S.view === 'discover') subsNow();
+  const had = new Set([...LIB.map(w => w.id), ...LATER.ids].filter(i => !S.left.has(i))); build(items, cache); tidyLeft(items); check(); const now = [...LIB, ...[...LATER.ids].map(id => ({ id, title: D.get(id)?.title ?? 'A wallpaper' }))].filter(w => !had.has(w.id) && !S.left.has(w.id)); if (!started) return; if (now.length) arrived(now); else if (S.view === 'discover') subsNow();
 }
+/* Removed ones whose files Steam has deleted need no remembering, nor do those it brought back since (he subscribed again on Steam's own page) */
+function tidyLeft(items) { const at = new Map(items.map(i => [i.id, i.at])), n = S.left.size; for (const [i, t] of S.left) if (i !== S.leaving && !(at.get(i) <= t)) S.left.delete(i); if (S.left.size !== n) store(); }
 function factsIn() {
   if (waiting && waiting.good.every(f => F[f])) return added(); begin(); if (!started) return; const k = JSON.stringify(all().map(w => [w.id, missingFile(w)])); if (k !== factsIn.k) { factsIn.k = k; redraw(); if (sheetId && get(sheetId) && !$('#sheet').contains(document.activeElement)) details(sheetId); } else paint(); askStills(); if (GHOST && S.now === GHOST.id) { mica(); paintNow(); }
 }

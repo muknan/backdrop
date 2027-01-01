@@ -1,6 +1,6 @@
 'use strict';
 /* Discover: finding wallpapers in the Steam Workshop with his own key. The program asks Steam; this page gets the answers and never sees the
-   kept key. "Get" opens the wallpaper's page in Steam, he presses Subscribe there, and it turns up in the library by itself. */
+   kept key. Subscribe and Remove go through the Steam program on this PC, which downloads and deletes the files. */
 const D = new Map(), PEOPLE = new Map();                            // what Steam said about wallpapers and about their artists, by id
 const DS = { trend: 'Trending', top: 'Most popular', rated: 'Top rated', recent: 'Newest' }, RANK = { match: 12, trend: 3, top: 9, rated: 0, recent: 1 };
 const SHOP = 431960, TYPES = ['Video', 'Scene', 'Web'];
@@ -47,8 +47,9 @@ const byLine = (id, name) => !name && !PEOPLE.get(id) ? '' : `<p class="mut">by 
 
 /* ---------- the page ---------- */
 const subs = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : String(n);
-const owned = id => LIB.some(w => w.id === id) || LATER.ids.has(id);
-const dsub = d => S.got[d.id] === 'down' ? 'Downloading in Steam' : S.got[d.id] ? 'Waiting for Steam' : owned(d.id) ? 'In your library' : `${d.type}<span class="nw"> · ${subs(d.subs)} subscriber${d.subs === 1 ? '' : 's'}</span>`;
+const owned = id => !S.left.has(id) && (LIB.some(w => w.id === id) || LATER.ids.has(id));
+const gotText = id => { const g = S.got[id]; return g === 'ask' ? 'Subscribing…' : g === 'start' ? 'Starting Steam…' : g > 0 ? `Downloading… ${g}%` : 'Downloading…'; };
+const dsub = d => S.got[d.id] !== undefined ? gotText(d.id) : owned(d.id) ? 'In your library' : `${d.type}<span class="nw"> · ${subs(d.subs)} subscriber${d.subs === 1 ? '' : 's'}</span>`;
 function discover() {
   if (!S.key) return keySetup(); if (S.by) return artist();
   $('#page').innerHTML = `<div class="head"><div class="ttl"><h1>Discover</h1><span class="mut" id="fs"></span></div><div class="tools">${searchBox('dq', S.dq, 'Search the Workshop')}<button class="btn" data-act="dsort" aria-haspopup="menu" aria-label="Sort by"><span id="dl"></span>${ic(I.down)}</button>${filterBtn(S.df)}</div></div><div id="res"></div>`; look();
@@ -72,8 +73,9 @@ function showFound() {
   else regrid(() => { res.innerHTML = `<div class="grid sq">${r.map(draw).join('')}</div>${end}`; }, showFound.move);
   showFound.move = false; $$('#res .card:not([data-on])').forEach(c => { c.dataset.on = 1; near.observe(c); }); const e = $('#dend'); if (e) more.observe(e);
 }
-const farCard = (d, q) => `<article class="card" data-id="${d.id}" data-far="1"><button class="shot" data-act="dopen" aria-label="${esc(d.title)}"><canvas></canvas><span class="cap">Details</span></button><button class="ib more" data-act="more" aria-label="More for ${esc(d.title)}" aria-haspopup="menu">${ic(I.more)}</button><h3 title="${esc(d.title)}">${hl(d.title, q)}</h3><p class="sub">${dsub(d)}</p></article>`;
-const subNow = (c, d) => { const p = $('.sub', c), h = dsub(d); if (p && p.innerHTML !== h) p.innerHTML = h; };
+const farCard = (d, q) => `<article class="card" data-id="${d.id}" data-far="1"><button class="shot" data-act="dopen" aria-label="${esc(d.title)}"><canvas></canvas><span class="cap">Details</span></button><button class="ib fav" data-act="dget" aria-label="Subscribe to ${esc(d.title)}" data-tip="Subscribe" ${free(d.id) ? '' : 'hidden'}>${ic(I.get)}</button><button class="ib more" data-act="more" aria-label="More for ${esc(d.title)}" aria-haspopup="menu">${ic(I.more)}</button><h3 title="${esc(d.title)}">${hl(d.title, q)}</h3><p class="sub">${dsub(d)}</p></article>`;
+const free = id => S.got[id] === undefined && !owned(id);
+const subNow = (c, d) => { const p = $('.sub', c), h = dsub(d); if (p && p.innerHTML !== h) p.innerHTML = h; $('.fav', c).hidden = !free(d.id); };
 /* Many of Steam's pictures move. Thirty of them moving at once is noise and work, so a card shows the first frame and moves only under the pointer. */
 const thumb = d => d.img && `${d.img}?imw=384&imh=384&ima=fit&impolicy=Letterbox`;
 const seen = (margin, fn) => { let o; return { observe: e => (o ??= new IntersectionObserver(es => es.forEach(x => { if (x.isIntersecting) { o.unobserve(x.target); fn(x.target); } }), { root: $('#page'), rootMargin: `${margin}px 0px` })).observe(e) }; };
@@ -90,23 +92,39 @@ const when = s => new Date(s * 1000).toLocaleDateString('en', { year: 'numeric',
 function farDetails(d) {
   const st = S.got[d.id], dl = [['Type', d.type], ['Resolution', sizeText(d.res) || 'Not given'], ['Download', d.bytes && mbText(d.bytes)], ['Genre', d.genre !== 'Unspecified' && d.genre], ['Published', d.made && when(d.made)], ['Updated', d.updated > d.made + 86400 && when(d.updated)]].filter(x => x[1]).map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join('');
   putSheet(d.id, 'From the Steam Workshop', () => `<div class="pv sqr" id="pv">${d.img ? `<img src="${esc(d.img)}" alt="">` : ''}</div><h2>${esc(d.title)}</h2>${byLine(d.by)}<p class="mut">${d.subs.toLocaleString('en')} subscriber${d.subs === 1 ? '' : 's'}</p>
-    <div class="row act">${owned(d.id) ? '<button class="btn" aria-disabled="true">In your library</button>' : st ? `<button class="btn pri" aria-disabled="true"><span class="ring"></span>${st === 'down' ? 'Downloading in Steam…' : 'Waiting for Steam…'}</button>${st === 'down' ? '' : '<button class="btn" data-act="unwait">Cancel</button>'}` : '<button class="btn pri" data-act="getit">Get on Steam</button>'}<button class="btn" data-act="smore" aria-label="More" aria-haspopup="menu" data-tip="More">${ic(I.more)}</button></div>
-    ${owned(d.id) ? '' : `<p class="mut">${st === 'down' ? "You can carry on. You'll get a message here when it's ready." : st ? 'Press Subscribe on its Steam page. It appears in your library by itself.' : 'Opens its page in Steam. Press Subscribe there and it appears in your library.'}</p>`}
+    <div class="row act">${st !== undefined ? `<button class="btn pri" id="gt" aria-disabled="true"><span class="ring"></span><span>${gotText(d.id)}</span></button><button class="btn" data-act="unwait">Cancel</button>` : owned(d.id) ? '<button class="btn" aria-disabled="true">In your library</button>' : '<button class="btn pri" data-act="getit">Subscribe</button>'}<button class="btn" data-act="smore" aria-label="More" aria-haspopup="menu" data-tip="More">${ic(I.more)}</button></div>
+    ${st !== undefined ? "<p class=\"mut\">You can carry on. You'll get a message here when it's ready.</p>" : owned(d.id) ? '' : `<p class="mut">Steam downloads it${d.bytes ? ` (${mbText(d.bytes)})` : ''} and it appears in your library.</p>`}
     <div class="grp"><div class="hd"><b>About</b></div><dl>${dl}</dl></div>${farNote(d)}`)();
 }
 const farNote = d => d.type === 'Video' ? '' : `<div class="grp"><p class="mut">Backdrop can't play ${d.type === 'Scene' ? 'scenes' : 'web wallpapers'} yet.</p></div>`;
 function getIt(id) {
   if (!S.engine) return dialog({ title: "Wallpaper Engine isn't installed", body: 'Steam only downloads these wallpapers to a PC that has Wallpaper Engine installed. It doesn\'t have to be running.', ok: 'Open its page on Steam', fn: () => say('steam', id) });
-  S.got[id] = 'wait'; say('steam', id); coming(); subsNow(); if (sheetId === id) details(id);
+  if (S.got[id] !== undefined) return; if (S.leaving === id) hideToast(); S.left.delete(id); store(); setGot(id, 'ask'); say('sub', id); if (sheetId === id) $('#sheet [data-act=unwait]')?.focus({ preventScroll: true });
+}
+/* one wallpaper's progress, or undefined when it is over */
+function setGot(id, v) { const was = S.got[id]; if (v === undefined) delete S.got[id]; else S.got[id] = v; coming(); subsNow(); if (sheetId !== id || get(id)) return; const t = $('#gt span + span'); if (t && was !== undefined && v !== undefined) t.textContent = gotText(id); else details(id); }
+/* how Steam is getting on with what was asked */
+function steamIn(d) {
+  const t = short(get(d.id)?.title ?? D.get(d.id)?.title ?? 'it', 40), why = d.code === 11 ? "Steam didn't start. Open it, sign in, and try again." : d.code === 10 ? "Backdrop can't reach Steam on this PC." : d.code === 13 ? "Steam didn't answer. Check your internet connection and try again." : "Steam didn't accept it. Try again in a minute.";
+  if (d.add) { if (S.got[d.id] === undefined) return; if (d.code) { setGot(d.id); return toast(`Couldn't subscribe to “${t}”. ${why}`, { label: 'Open on Steam', fn: () => say('steam', d.id) }, 10000, true); } return setGot(d.id, d.starting ? 'start' : d.at ?? (S.got[d.id] === 'ask' ? 0 : S.got[d.id])); }
+  if (d.code && S.left.has(d.id)) { S.left.delete(d.id); store(); redraw(); subsNow(); toast(`Couldn't remove “${t}”. ${why}`, null, 10000, true); }
+}
+/* He removed one: it goes from the library at once, and Steam is told when he can't undo it any more. */
+function removeIt(id) {
+  const w = get(id), t = w?.title ?? D.get(id)?.title ?? 'this wallpaper'; if (S.on && (S.now === id || S.setting === id)) return toast('It is on your desktop. Set another wallpaper first.', null, 5000, true);
+  dialog({ title: `Remove “${esc(short(t, 60))}”?`, body: "Steam unsubscribes you and deletes its files from this PC. You can find it in Discover again.", ok: 'Remove', bad: 1, fn: () => {
+    hideToast(); S.left.set(id, Math.floor(Date.now() / 1000)); store(); say('off', id); say('do', `forget\t${id}`); if (sheetId === id) closeSheet(); S.leaving = id; redraw(); subsNow();
+    toast(`Removed “${short(t)}”.`, { label: 'Undo', fn: () => { S.leaving = ''; S.left.delete(id); store(); say('keep', id); redraw(); subsNow(); } }, 6500, false, () => { if (S.leaving === id) { S.leaving = ''; say('unsub', id); } });
+  } });
 }
 const coming = () => say('coming', Object.keys(S.got).join(' '));
-function comingIn(d) { if (!S.got[d.id]) return; S.got[d.id] = d.down ? 'down' : 'wait'; subsNow(); if (sheetId === d.id) details(d.id); }
+function comingIn(d) { if (d.down && ['ask', 'start'].includes(S.got[d.id])) setGot(d.id, 0); }
 /* it is here: the library has it already when this runs */
 function arrived(news) {
-  const mine = news.filter(w => S.got[w.id]); mine.forEach(w => delete S.got[w.id]); subsNow(); if (sheetId && mine.some(w => w.id === sheetId)) details(sheetId);
+  const mine = news.filter(w => S.got[w.id] !== undefined); mine.forEach(w => delete S.got[w.id]); subsNow(); if (sheetId && mine.some(w => w.id === sheetId)) details(sheetId);
   if (news.length) toast(news.length === 1 ? `“${short(news[0].title)}” is in your library.` : `${news.length} new wallpapers are in your library.`, news.length === 1 && get(news[0].id) ? { label: 'Set as wallpaper', fn: () => setWall(news[0].id) } : null, 8000);
 }
-const dmenu = (a, id) => { const d = D.get(id), n = PEOPLE.get(d.by); menu(a, () => (sheetId === id ? '' : mi('Details', () => details(id), { ic: I.info })) + mi('Open on Steam', () => say('steam', id), { ic: I.globe }) + (S.by === d.by ? '' : mi(n ? `More by ${short(n, 24)}` : 'More by this artist', () => goBy(d.by), { ic: I.person })) + '<hr>' + mi('Hide this one', () => hideD(id), { ic: I.hide }) + (S.by === d.by ? '' : mi(n ? `Hide everything by ${short(n, 20)}` : 'Hide everything by this artist', () => hideBy(d.by), { ic: I.hide })), 'Wallpaper actions'); };
+const dmenu = (a, id) => { const d = D.get(id), n = PEOPLE.get(d.by); menu(a, () => (sheetId === id ? '' : mi('Details', () => details(id), { ic: I.info })) + (free(id) ? mi('Subscribe', () => getIt(id), { ic: I.get }) : '') + mi('Open on Steam', () => say('steam', id), { ic: I.globe }) + (S.by === d.by ? '' : mi(n ? `More by ${short(n, 24)}` : 'More by this artist', () => goBy(d.by), { ic: I.person })) + '<hr>' + mi('Hide this one', () => hideD(id), { ic: I.hide }) + (S.by === d.by ? '' : mi(n ? `Hide everything by ${short(n, 20)}` : 'Hide everything by this artist', () => hideBy(d.by), { ic: I.hide })) + (owned(id) ? mi('Remove…', () => removeIt(id), { ic: I.del, bad: 1 }) : ''), 'Wallpaper actions'); };
 function goBy(i) { keepSpot(); S.byFrom = S.view; S.by = i; S.y.by = 0; S.view = 'discover'; if (!PEOPLE.get(i)) learnNames([i]); render(); arrive(); $('#page').focus({ preventScroll: true }); }
 const refind = () => { if (S.view !== 'discover') { if (S.view === 'settings') keepY(settings); return; } if (S.by) return keepY(artist); showFound.move = true; showFound(); };
 function hideBy(i) { S.hidBy.set(i, nameBy(i)); store(); closeSheet(); refind(); toast(`Hid everything by ${PEOPLE.get(i) ? short(PEOPLE.get(i), 30) : 'this artist'} from Discover.`, { label: 'Undo', fn: () => { S.hidBy.delete(i); store(); refind(); } }, 6500); }
@@ -133,5 +151,5 @@ const DISCOVER = {
   dsort: b => { const q = S.dq.trim(); menu(b, () => Object.entries(q ? { match: 'Best match', ...DS } : DS).map(([k, t]) => mi(t, () => { if (q) S.qsort = k; else S.dsort = k; $('#page').scrollTop = 0; look(); }, { on: sortNow() === k })).join(''), 'Sort by'); },
   allby: () => { const v = S.byFrom ?? 'discover'; S.by = ''; S.view = v; render(); arrive(); $('#page').focus({ preventScroll: true }); }, byart: b => goBy(b.dataset.by),
   hideby: () => { if (S.hidBy.has(S.by)) { S.hidBy.delete(S.by); store(); keepY(artist); return toast(`${short(nameBy(S.by), 40)} shows in Discover again.`); } hideBy(S.by); },
-  getit: () => getIt(sheetId), unwait: () => { delete S.got[sheetId]; coming(); subsNow(); details(sheetId); }, keypage: () => say('keypage'), keyoff: keyOff,
+  getit: () => getIt(sheetId), dget: (b, id) => getIt(id), unwait: () => { const id = sheetId; setGot(id); say('unsub', id); $('#sheet [data-act=getit]')?.focus({ preventScroll: true }); }, keypage: () => say('keypage'), keyoff: keyOff,
 };

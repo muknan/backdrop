@@ -3,6 +3,7 @@
 //
 // The page posts plain text, "number \n word \n rest"; it gets JSON back, always with "t" saying what it is.
 #include "common.h"
+#include "steam.h"
 #include "version.h"
 #include "webview2.h"
 #include <shellapi.h>
@@ -115,6 +116,22 @@ void Watch() {
   if (g_coming.empty()) KillTimer(g_me, T_WATCH); if (!came) return; for (auto& s : g_steams) { std::wstring shop = s + L"\\steamapps\\workshop\\content\\431960"; if (Exists(shop) && std::find(g_shops.begin(), g_shops.end(), shop) == g_shops.end()) g_shops.push_back(shop); } g_stampLib = StampOf(); Items();
 }
 
+/* ---------- subscribing and removing: done by a second copy of this program, see steam.h ---------- */
+struct SteamJob { unsigned long long id; bool add, dropped = false; HANDLE process = nullptr, wait = nullptr; }; std::map<unsigned long long, SteamJob*> g_jobs; std::vector<unsigned long long> g_off;          // g_off: removed on the page, but he can still undo it
+HANDLE SteamRun(const std::wstring& todo) {
+  std::wstring args = L"\"" + g_exe + L"Backdrop Window.exe\" steam " + std::to_wstring((ULONG_PTR)g_me) + todo; STARTUPINFO si{sizeof si}; si.dwFlags = STARTF_FORCEOFFFEEDBACK; PROCESS_INFORMATION p{}; if (!CreateProcess(nullptr, args.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &p)) return nullptr; CloseHandle(p.hThread); return p.hProcess;
+}
+void SteamSay(unsigned long long id, bool add, const std::string& more) { Post("{\"t\":\"steam\",\"id\":\"" + std::to_string(id) + "\",\"add\":" + (add ? "true" : "false") + more + "}"); }
+void SteamDo(unsigned long long id, bool add) {
+  if (auto i = g_jobs.find(id); i != g_jobs.end()) { i->second->dropped = true; TerminateProcess(i->second->process, 0); g_jobs.erase(i); } std::erase(g_off, id); auto* j = new SteamJob{id, add}; j->process = SteamRun((add ? L" +" : L" -") + std::to_wstring(id));
+  if (!j->process) { delete j; SteamSay(id, add, ",\"code\":10"); return; } g_jobs[id] = j; RegisterWaitForSingleObject(&j->wait, j->process, [](void* p, BOOLEAN) { PostMessage(g_me, WM_BD_STEAM, SS_ENDED, (LPARAM)p); }, j, INFINITE, WT_EXECUTEONLYONCE);
+}
+void SteamTold(WPARAM w, LPARAM l) {
+  if (LOWORD(w) != SS_ENDED) { auto i = g_jobs.find((unsigned long long)l); if (i != g_jobs.end()) SteamSay(i->first, i->second->add, LOWORD(w) == SS_STARTING ? ",\"starting\":true" : ",\"at\":" + std::to_string(HIWORD(w))); return; }
+  auto* j = (SteamJob*)l; DWORD code = 0; GetExitCodeProcess(j->process, &code); UnregisterWait(j->wait); CloseHandle(j->process); if (!j->dropped) { g_jobs.erase(j->id); SteamSay(j->id, j->add, ",\"code\":" + std::to_string(code)); } delete j;
+}
+void SteamFlush() { std::wstring t; for (auto i : g_off) t += L" -" + std::to_wstring(i); g_off.clear(); if (t.empty()) return; if (HANDLE h = SteamRun(t)) CloseHandle(h); }          // the window goes: what he removed is removed
+
 /* ---------- pictures for the library, made once by the copier ---------- */
 void Stills(const std::vector<std::wstring>& rows) {                                // number, video, picture file
   SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE}; HANDLE rd, wr; if (!CreatePipe(&rd, &wr, &sa, 0)) return; SetHandleInformation(wr, HANDLE_FLAG_INHERIT, 0); CreateDirectory((g_data + L"\\Pictures").c_str(), nullptr);
@@ -177,7 +194,7 @@ void Items() { Post("{\"t\":\"items\",\"items\":" + Library() + ",\"cache\":" + 
 std::string List(const std::vector<std::wstring>& v) { std::string o; for (auto& f : v) o += (o.empty() ? "" : ",") + Quoted(f); return "[" + o + "]"; }
 
 void Init() {
-  if (g_reader.joinable()) g_reader.join(); else { g_library = Library(); g_coming.clear(); }          // a second time: the page crashed and was loaded again
+  if (g_reader.joinable()) g_reader.join(); else { g_library = Library(); g_coming.clear(); SteamFlush(); }          // a second time: the page crashed and was loaded again
   std::string own = ReadAll(g_data + L"\\library.json"); std::wstring lists = g_data + L"\\lists.txt"; bool made = Exists(lists);          // no playlists file yet: the page brings over the ones from Wallpaper Engine
   std::string c = "{\"t\":\"init\",\"own\":" + (own.empty() ? "null" : Quoted(own)) + ",\"items\":" + g_library + ",\"cache\":" + Quoted(ReadAll(g_engine + L"\\bin\\workshopcache.json")) + ",\"lists\":" + (made ? Quoted(ReadAll(lists)) : "null") + ",\"config\":" + (own.empty() || !made ? Quoted(ReadAll(g_engine + L"\\config.json")) : "\"\"") + ",\"engine\":" + (g_engine.empty() ? "false" : "true") + ",\"key\":" + (g_key.empty() ? "false" : "true") + ",\"looks\":" + Looks() + ",\"screens\":" + Screens() + ",\"max\":" + (IsZoomed(g_me) ? "true" : "false") + ",\"version\":\"" VERSION "\"}";
   g_library.clear(); Post(c); AskState();
@@ -204,6 +221,10 @@ void OnPage(const std::wstring& all, ICoreWebView2WebMessageReceivedEventArgs* a
   else if (w == L"steam") { if (!rest.empty() && rest.size() < 20 && std::all_of(rest.begin(), rest.end(), iswdigit)) Go(L"steam://url/CommunityFilePage/" + rest); }
   else if (w == L"shop") { size_t c = rest.find(L'\n'); if (c != std::wstring::npos) Shop(g_seen, rest.substr(0, c), Narrow(rest.substr(c + 1))); }
   else if (w == L"key") { if (rest.size() == 32 && std::all_of(rest.begin(), rest.end(), iswxdigit)) TryKey(Narrow(rest)); }
+  else if (w == L"sub" || w == L"unsub" || w == L"off" || w == L"keep") {          // off: removed once he can't undo it any more (then unsub follows, or the window closes)
+    unsigned long long id = _wcstoui64(rest.c_str(), nullptr, 10); if (!id || !std::all_of(rest.begin(), rest.end(), iswdigit)) return; if (w == L"off") { std::erase(g_off, id); g_off.push_back(id); } else if (w == L"keep") std::erase(g_off, id); else SteamDo(id, w == L"sub");
+  }
+  else if (w == L"items") { g_stampLib = StampOf(); Items(); }
   else if (w == L"keyoff") { g_key.clear(); DeleteFile(KeyFile().c_str()); }
   else if (w == L"keypage") Go(L"https://steamcommunity.com/dev/apikey");
   else if (w == L"coming") { std::map<std::wstring, int> now; for (auto& i : Split(rest, L' ')) if (!i.empty() && i.size() < 20 && std::all_of(i.begin(), i.end(), iswdigit)) now[i] = g_coming.count(i) ? g_coming[i] : 0; g_coming = now; if (now.empty()) KillTimer(g_me, T_WATCH); else SetTimer(g_me, T_WATCH, 1000, nullptr); }
@@ -242,13 +263,14 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_TIMER: if (w == T_WATCH) Watch(); return 0;
     case WM_SETTINGCHANGE: if (l && !wcscmp((PCWSTR)l, L"ImmersiveColorSet")) Post("{\"t\":\"looks\",\"looks\":" + Looks() + "}"); return 0;
     case WM_DISPLAYCHANGE: Post("{\"t\":\"screens\",\"screens\":" + Screens() + "}"); return 0;
+    case WM_BD_STEAM: SteamTold(w, l); return 0;
     case WM_BD_CHANGED: AskState(); return 0;
     case WM_BD_SHOW: if (IsIconic(h)) ShowWindow(h, SW_RESTORE); SetForegroundWindow(h); return 0;
     case WM_BD_STILL: Post("{\"t\":\"still\",\"n\":" + std::to_string(w) + ",\"ok\":" + (l ? "true" : "false") + "}"); return 0;
     case WM_BD_TASK: if (w == 0) { auto s = (std::string*)l; Post(*s); delete s; } else if (w == 1) { auto f = Choose(false); if (!f.empty()) Post("{\"t\":\"picked\",\"files\":" + List(f) + "}"); } else if (w == 2) { auto f = Choose(true); Post("{\"t\":\"app\",\"app\":" + (f.empty() ? "null" : One(f[0])) + "}"); }
       else if (w == 4) { auto k = (std::pair<int, std::string>*)l; bool ok = k->first == 200 && KeepKey(k->second); if (ok) g_key = k->second; SecureZeroMemory(k->second.data(), k->second.size()); Post("{\"t\":\"key\",\"ok\":" + std::string(ok ? "true" : "false") + ",\"code\":" + std::to_string(k->first) + "}"); delete k; } else SaveReport(); return 0;
     case WM_COPYDATA: { auto c = (COPYDATASTRUCT*)l; if (c->dwData != 0x4245) return FALSE; Post("{\"t\":\"state\",\"n\":" + std::to_string(g_seen) + ",\"s\":" + std::string((char*)c->lpData, c->cbData) + "}"); return TRUE; }
-    case WM_CLOSE: SavePlace(); ShowWindow(h, SW_HIDE); if (g_view) g_view->Close(); DestroyWindow(h); return 0;
+    case WM_CLOSE: SavePlace(); ShowWindow(h, SW_HIDE); SteamFlush(); if (g_view) g_view->Close(); DestroyWindow(h); return 0;
     case WM_ENDSESSION: if (w) SavePlace(); return 0;
     case WM_DESTROY: PostQuitMessage(0); return 0;
   }
@@ -282,9 +304,11 @@ void Place() {                                                                  
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
   g_began = GetTickCount64(); g_inst = inst; SetErrorMode(SEM_FAILCRITICALERRORS); wchar_t b[MAX_PATH * 2]; GetModuleFileName(nullptr, b, _countof(b)); g_exe = b; g_exe.resize(g_exe.rfind(L'\\') + 1); g_ctl = Env(L"BACKDROP_NAME", L"BackdropController"); g_test = !Env(L"BACKDROP_WINDOW", L"").empty(); g_data = Env(L"BACKDROP_DATA", L""); if (g_data.empty()) g_data = Env(L"LOCALAPPDATA", L".") + L"\\Backdrop"; CreateDirectory(g_data.c_str(), nullptr);
+  auto engine = [] { g_steams = SteamFolders(); for (auto& s : g_steams) { std::wstring we = s + L"\\steamapps\\common\\wallpaper_engine"; if (g_engine.empty() && Exists(we + L"\\wallpaper64.exe")) g_engine = we; } };
+  int n = 0; if (auto a = CommandLineToArgvW(GetCommandLine(), &n); a && n > 2 && !wcscmp(a[1], L"steam")) { BeGentle(); engine(); return SteamWork(g_engine, g_steams.empty() ? L"" : g_steams[0], {a + 2, a + n}); }
   std::wstring cls = g_ctl + L"Window"; HANDLE one = CreateMutex(nullptr, TRUE, (L"Local\\" + cls).c_str()); if (GetLastError() == ERROR_ALREADY_EXISTS) { if (HWND h = FindWindow(cls.c_str(), nullptr)) { DWORD pid; GetWindowThreadProcessId(h, &pid); AllowSetForegroundWindow(pid); PostMessage(h, WM_BD_SHOW, 0, 0); } return 0; }
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1; g_job = CreateJobObject(nullptr, nullptr); JOBOBJECT_EXTENDED_LIMIT_INFORMATION j{}; j.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; SetInformationJobObject(g_job, JobObjectExtendedLimitInformation, &j, sizeof j);
-  g_reader = std::thread([] { g_key = LoadKey(); g_steams = SteamFolders(); for (auto& s : g_steams) { std::wstring shop = s + L"\\steamapps\\workshop\\content\\431960", we = s + L"\\steamapps\\common\\wallpaper_engine"; if (Exists(shop)) g_shops.push_back(shop); if (g_engine.empty() && Exists(we + L"\\wallpaper64.exe")) g_engine = we; } g_library = Library(); g_stampLib = StampOf(); });        // read while the browser part starts
+  g_reader = std::thread([engine] { g_key = LoadKey(); engine(); for (auto& s : g_steams) { std::wstring shop = s + L"\\steamapps\\workshop\\content\\431960"; if (Exists(shop)) g_shops.push_back(shop); } g_library = Library(); g_stampLib = StampOf(); });        // read while the browser part starts
 
   bool dark = WindowsDark(); WNDCLASSEX wc{sizeof wc}; wc.lpfnWndProc = Proc; wc.hInstance = inst; wc.lpszClassName = cls.c_str(); wc.hCursor = LoadCursor(nullptr, IDC_ARROW); wc.hbrBackground = CreateSolidBrush(dark ? RGB(29, 29, 31) : RGB(244, 244, 246)); LoadIconMetric(inst, MAKEINTRESOURCE(IDI_BACKDROP), LIM_LARGE, &wc.hIcon); LoadIconMetric(inst, MAKEINTRESOURCE(IDI_BACKDROP), LIM_SMALL, &wc.hIconSm); RegisterClassEx(&wc);
   wc.hbrBackground = nullptr; wc.lpfnWndProc = GripProc; wc.lpszClassName = L"BackdropGrip"; RegisterClassEx(&wc); wc.lpfnWndProc = MaxProc; wc.lpszClassName = L"BackdropMax"; RegisterClassEx(&wc);
