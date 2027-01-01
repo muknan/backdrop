@@ -226,7 +226,7 @@ private:
     ComPtr<IMFByteStream> bytes; Need(MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, file_.c_str(), &bytes));
     auto make = [&](bool convert) {
       ComPtr<IMFAttributes> a; MFCreateAttributes(&a, 5); a->SetUnknown(MF_SOURCE_READER_D3D_MANAGER, mgr_.Get()); a->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
-      a->SetUINT32(MF_SOURCE_READER_D3D11_BIND_FLAGS, D3D11_BIND_DECODER | D3D11_BIND_SHADER_RESOURCE);
+      if (!plain_) a->SetUINT32(MF_SOURCE_READER_D3D11_BIND_FLAGS, D3D11_BIND_DECODER | D3D11_BIND_SHADER_RESOURCE);
       if (convert) a->SetUINT32(MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, TRUE);
       Need(bytes->SetCurrentPosition(0)); Need(MFCreateSourceReaderFromByteStream(bytes.Get(), a.Get(), rd_.ReleaseAndGetAddressOf()));
       Need(rd_->SetStreamSelection((DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE)); Need(rd_->SetStreamSelection((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE));
@@ -237,11 +237,12 @@ private:
     want_ = (size_t)std::clamp(std::ceil(fps_ * .1), 3., 6.);             // about a tenth of a second ahead, which also hides the join of the loop
     ComPtr<IMFTransform> dec; ComPtr<IMFAttributes> oa;
     if (SUCCEEDED(rd_->GetServiceForStream((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, GUID_NULL, IID_PPV_ARGS(&dec))) && SUCCEEDED(dec->GetOutputStreamAttributes(0, &oa))) {
-      oa->SetUINT32(MF_SA_D3D11_BINDFLAGS, D3D11_BIND_DECODER | D3D11_BIND_SHADER_RESOURCE); oa->SetUINT32(MF_SA_MINIMUM_OUTPUT_SAMPLE_COUNT, (UINT32)want_ + 2);
+      if (!plain_) oa->SetUINT32(MF_SA_D3D11_BINDFLAGS, D3D11_BIND_DECODER | D3D11_BIND_SHADER_RESOURCE); oa->SetUINT32(MF_SA_MINIMUM_OUTPUT_SAMPLE_COUNT, (UINT32)want_ + 2);
     }
     PROPVARIANT len; PropVariantInit(&len); if (at_ > 0 && SUCCEEDED(rd_->GetPresentationAttribute((DWORD)MF_SOURCE_READER_MEDIASOURCE, MF_PD_DURATION, &len)) && len.vt == VT_UI8 && len.uhVal.QuadPart > 0) at_ = fmod(at_, len.uhVal.QuadPart / 1e7);       // past the end: that much into the next round
     if (at_ > .02) { Seek(at_); skipTo_ = at_; }
   }
+  bool plain_ = false;
   void Seek(double t) { PROPVARIANT p; PropVariantInit(&p); p.vt = VT_I8; p.hVal.QuadPart = (LONGLONG)(t * 1e7); Need(rd_->SetCurrentPosition(GUID_NULL, p)); }
   void Shape() {
     ComPtr<IMFMediaType> t; Need(rd_->GetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, &t));
@@ -266,7 +267,7 @@ private:
       if (still_ && !ahead_.empty()) return true;
       DWORD flags = 0; LONGLONG ts = 0; ComPtr<IMFSample> s;
       HRESULT hr = rd_->ReadSample((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, nullptr, &flags, &ts, &s);
-      if (FAILED(hr)) { HRESULT gone = dev_->GetDeviceRemovedReason(); if (FAILED(gone)) throw Lost{gone}; throw Failed{hr}; }
+      if (FAILED(hr)) { HRESULT gone = dev_->GetDeviceRemovedReason(); if (FAILED(gone)) throw Lost{gone}; if (!plain_ && first_ < 0 && !loops_) { plain_ = true; Open(); continue; } throw Failed{hr}; }        // some chips can't decode every kind of video (WMV on Intel) straight into something that can be drawn from: then it is copied
       if (flags & MF_SOURCE_READERF_ERROR) throw Failed{MF_E_INVALIDMEDIATYPE};
       if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) Shape();
       if (s) {
