@@ -39,7 +39,7 @@ void Typed() {
   if (!AnyHeld() && InputHere()) ShowPointer(false);
 }
 void Moused(LONG far_, int button) {                                               // button: 0 none, 1 left, 2 middle, 3 right
-  auto& p = g_pointer; ULONGLONG t = GetTickCount64(); g_icons.mouse = true; if (p.hidden) { if (t - p.last > 400) p.far_ = 0; p.last = t; p.far_ += far_; if (button || p.far_ >= kBump) ShowPointer(true); } if (button) Clicked(button);
+  auto& p = g_pointer; ULONGLONG t = GetTickCount64(); if (p.hidden) { if (t - p.last > 400) p.far_ = 0; p.last = t; p.far_ += far_; if (button || p.far_ >= kBump) ShowPointer(true); } if (button) Clicked(button);
 }
 void OnInput(HRAWINPUT h) {
   RAWINPUT r; UINT n = sizeof r; if (GetRawInputData(h, RID_INPUT, &r, &n, sizeof(RAWINPUTHEADER)) == (UINT)-1) return;

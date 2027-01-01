@@ -3,7 +3,7 @@
 /* ---------- desktop icons: there, hidden, or fading away while the mouse rests ---------- */
 // Showing and hiding is Windows' own switch (right-click the desktop, View), so there is nothing to put back. Fading only changes how solid Windows draws the layer they are on.
 constexpr int kFaint = 1;                        // at 0 clicks would fall through to what is behind
-struct { bool on = false, stir = false, mouse = false, over = false; int solid = 255, full = 255; POINT at{}; DWORD input = 0; ULONGLONG moved = 0, last = 0; } g_icons;
+struct { bool on = false, stir = false, over = false; int solid = 255, full = 255; POINT at{}; DWORD input = 0; ULONGLONG moved = 0, last = 0; } g_icons;
 HWND IconLayer() {
   HWND v = FindWindowEx(FindWindow(kDesk.empty() ? L"Progman" : kDesk.c_str(), nullptr), nullptr, L"SHELLDLL_DefView", nullptr);
   if (!v && kDesk.empty()) EnumWindows([](HWND h, LPARAM l) -> BOOL { return !(*(HWND*)l = FindWindowEx(h, nullptr, L"SHELLDLL_DefView", nullptr)); }, (LPARAM)&v); return v;
@@ -20,21 +20,27 @@ void Listen();                                                                  
 bool Held(int button) { if (!kDesk.empty()) return false; bool other = GetSystemMetrics(SM_SWAPBUTTON) != 0; return GetAsyncKeyState(button == 2 ? VK_MBUTTON : (button == 1) != other ? VK_LBUTTON : VK_RBUTTON) < 0; }       // 1 left, 2 middle, 3 right
 bool ByClick() { return Get("iconsback") != "move"; }
 bool Wants(int button) { std::string b = Get("iconsback"); return b == "any" || b == (button == 1 ? "left" : button == 2 ? "middle" : "right"); }
-bool IconsWait() { return g_icons.on && g_icons.over && g_icons.solid == kFaint && ByClick(); }                                     // they have faded, and a click on the desktop would bring them back
+bool IconsWait() { return g_icons.on && g_icons.over && g_icons.solid != g_icons.full && ByClick(); }                               // gone or going, and a click on the desktop would bring them back
 bool OverDesk(POINT p) { if (!kDesk.empty()) return true; HWND r = GetAncestor(WindowFromPoint(p), GA_ROOT); return r && IsDesk(r); }
+struct { POINT at{}; DWORD input = 0; bool arrow = false; } g_fake;                 // tests: the mouse and the keys of the pretend desktop
+bool Where(POINT* p) { if (kDesk.empty()) return GetCursorPos(p); *p = g_fake.at; return true; }
+DWORD LastInput() { if (!kDesk.empty()) return g_fake.input; LASTINPUTINFO in{sizeof in}; return GetLastInputInfo(&in) ? in.dwTime : 0; }
+bool DeskInFront() { if (!kDesk.empty()) return true; HWND f = GetForegroundWindow(); return f && IsDesk(f); }
+bool Arrows() { if (!kDesk.empty()) return std::exchange(g_fake.arrow, false); bool y = false; for (int k = VK_LEFT; k <= VK_DOWN; k++) y |= GetAsyncKeyState(k) != 0; return y; }        // pressed now, or since it was last asked
+ULONGLONG IconsStay() { return std::max(1, atoi(Get("iconsafter").c_str())) * 1000ULL; }
 void FadeIcons() {                                                                 // whenever something changed: should they be fading at all? That has nothing to do with whether a wallpaper plays
-  auto& i = g_icons; bool want = Get("icons") == "idle" && !NoIcons() && CanFade(), on = want && !Quiet() && std::any_of(g_screens.begin(), g_screens.end(), [](auto& s) { return !s->covered; }), stay = want && ByClick() && i.solid != i.full;
-  if (on != i.on) { i.on = on; i.over = false;
-    if (on) { BYTE a = 255; DWORD f = 0; COLORREF c; if (!stay && GetLayeredWindowAttributes(IconLayer(), &c, &a, &f) && (f & LWA_ALPHA) && a > kFaint) i.full = i.solid = a; GetCursorPos(&i.at); i.last = GetTickCount64(); i.moved = stay ? 0 : i.last; SetTimer(g_me, T_ICONS, 100, nullptr); }
+  auto& i = g_icons; ULONGLONG t = GetTickCount64(); bool want = Get("icons") == "idle" && !NoIcons() && CanFade(), on = want && !Quiet() && std::any_of(g_screens.begin(), g_screens.end(), [](auto& s) { return !s->covered; }), stay = want && ByClick() && i.solid != i.full;
+  if (!want) i.moved = 0; if (on != i.on) { i.on = on; i.over = false;
+    if (on) { BYTE a = 255; DWORD f = 0; COLORREF c; if (!stay && GetLayeredWindowAttributes(IconLayer(), &c, &a, &f) && (f & LWA_ALPHA) && a > kFaint) i.full = i.solid = a; Where(&i.at); i.input = LastInput(); Arrows(); i.last = t; bool late = ByClick() && i.moved && i.solid == i.full && t - i.moved >= IconsStay(); if (late) Solid(kFaint); else i.moved = stay ? 0 : t; SetTimer(g_me, T_ICONS, 100, nullptr); }
     else { KillTimer(g_me, T_ICONS); if (stay) Solid(kFaint); } }                                                                   // only a click brings them back: then not by uncovering the desktop either
   if (!on && !stay && i.solid != i.full) Solid(i.full); Listen();                  // nobody sees it, or nobody wants it: back to how they were
 }
 void IconsTick() {
-  auto& i = g_icons; ULONGLONG t = GetTickCount64(); POINT p{}; bool stir = std::exchange(i.stir, false), mouse = std::exchange(i.mouse, false); if (!i.on) return;
-  bool wait = ByClick() && i.solid == kFaint, moved = kDesk.empty() && GetCursorPos(&p) && (p.x != i.at.x || p.y != i.at.y); if (moved) i.at = p; if (moved || wait) i.over = OverDesk(i.at); stir |= moved && i.over && !wait;
-  LASTINPUTINFO in{sizeof in}; if (kDesk.empty() && GetLastInputInfo(&in) && in.dwTime != i.input) { i.input = in.dwTime; HWND f = GetForegroundWindow(); stir |= f && IsDesk(f) && !(wait && (moved || mouse)); }       // the arrow keys count as well
+  auto& i = g_icons; ULONGLONG t = GetTickCount64(); POINT p{}; bool stir = std::exchange(i.stir, false), arrow = Arrows(); if (!i.on) return;
+  bool wait = ByClick() && i.solid != i.full, moved = Where(&p) && (p.x != i.at.x || p.y != i.at.y); if (moved) i.at = p; if (moved || wait) i.over = OverDesk(i.at); stir |= moved && i.over && !wait;
+  DWORD in = LastInput(); if ((std::exchange(i.input, in) != in && !wait) || arrow) stir |= DeskInFront();                     // whoever waits for a click gets one, or an arrow key. Any other input could be the mouse: Windows may tell of it before the pointer has moved
   if (wait && i.over) for (int b = 1; b <= 3; b++) stir |= Wants(b) && Held(b);
-  if (stir) i.moved = t; int goal = t - i.moved < std::max(1, atoi(Get("iconsafter").c_str())) * 1000ULL ? i.full : kFaint; BOOL calm = TRUE; SystemParametersInfo(SPI_GETCLIENTAREAANIMATION, 0, &calm, 0);
+  if (stir) i.moved = t; int goal = t - i.moved < IconsStay() ? i.full : kFaint; BOOL calm = TRUE; SystemParametersInfo(SPI_GETCLIENTAREAANIMATION, 0, &calm, 0);
   if (i.solid != goal) { double step = 255. * (double)std::min<ULONGLONG>(t - i.last, 60) / (goal > i.solid ? 160 : 700); Solid(!calm ? goal : goal > i.solid ? std::min(goal, i.solid + std::max(1, (int)step)) : std::max(goal, i.solid - std::max(1, (int)step))); }
   i.last = t; SetTimer(g_me, T_ICONS, i.solid != goal ? 15 : goal == kFaint ? 100 : 250, nullptr); Listen();
 }
