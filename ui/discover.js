@@ -26,12 +26,22 @@ function want(l) {
 }
 const fits = d => !S.hid.has(d.id) && (S.mature || d.rating !== 'Mature') && (S.by ? true : !S.hidBy.has(d.by) && passes(d, S.df) && (!S.dfit || !oddShape(d.res)));
 const found = l => l.ids.map(i => D.get(i)).filter(fits);
+/* A busy Steam turns big searches away, and the next try mostly gets through. An empty answer that can't be true counts as turned away too. */
+const WAITS = [300, 700, 1500, 2500];
+async function askFor(l, k) {
+  const [what, arg] = want(l), broad = what === 'find' && !S.dq.trim() && !S.df.genre;
+  for (let n = 0; ; n++) {
+    const a = await shop(what, n ? { ...arg, cache_max_age_seconds: 0 } : arg), rows = a.got.publishedfiledetails ?? [];
+    if (a.code === 200 && !rows.length && (l.seen ? l.seen < l.total * .9 : broad || +a.got.total > 0)) a.code = 503; if (a.code < 500 || !WAITS[n] || k !== shopKey()) return [a, rows];
+    await new Promise(r => setTimeout(r, WAITS[n])); if (k !== shopKey()) return [a, rows];
+  }
+}
 async function fetchMore(fresh) {
-  const k = shopKey(); let l = lists.get(k); if (!l || fresh) { l = { ids: [], cursor: '*', page: 1, total: 0, code: 0, at: Date.now() }; lists.delete(k); lists.set(k, l); if (lists.size > 24) lists.delete(lists.keys().next().value); }
+  const k = shopKey(); let l = lists.get(k); if (!l || fresh) { l = { ids: [], cursor: '*', page: 1, seen: 0, total: 0, code: 0, at: Date.now() }; lists.delete(k); lists.set(k, l); if (lists.size > 24) lists.delete(lists.keys().next().value); }
   if (l.busy || l.end) return; l.busy = true; showFound(); const had = found(l).length;
   for (let i = 0; i < 4 && !l.end; i++) {                          // a strict filter may drop most of a page: look a little further by itself, then wait for him to scroll
-    const [what, arg] = want(l), a = await shop(what, arg); l.code = a.code; if (a.code !== 200) break; const rows = a.got.publishedfiledetails ?? []; l.total = +a.got.total || 0;
-    const next = a.got.next_cursor; l.end = !rows.length || (S.by || what === 'by' ? l.page * 100 >= l.total : !next || next === l.cursor); l.cursor = next; l.page++;
+    const [a, rows] = await askFor(l, k); l.code = a.code; if (a.code !== 200) break; l.seen += rows.length; l.total = +a.got.total || 0;
+    const next = a.got.next_cursor; l.end = !rows.length || (k.startsWith('by ') ? l.page * 100 >= l.total : !next || next === l.cursor); l.cursor = next; l.page++;
     for (const d of rows.map(asItem)) if (d) { D.set(d.id, d); if (!l.ids.includes(d.id)) l.ids.push(d.id); }
     learnNames(rows.map(x => String(x.creator ?? ''))); if (k !== shopKey() || found(l).length - had >= 20) break;
   }
@@ -58,8 +68,8 @@ const backTo = () => ({ library: 'Library', playlists: 'Playlists' }[S.byFrom] ?
 function artist() {
   const hid = S.hidBy.has(S.by); $('#page').innerHTML = `<button class="btn quiet back" data-act="allby">${ic(I.back)}${backTo()}</button><div class="head"><div class="ttl"><h1>${esc(nameBy(S.by))}</h1><span class="mut" id="fs"></span></div><div class="tools"><button class="btn" data-act="hideby">${ic(hid ? I.eye : I.hide)}${hid ? 'Show in Discover again' : 'Hide from Discover'}</button></div></div><div id="res"></div>`; look();
 }
-/* what is known already shows at once; anything older than half an hour is asked again */
-function look() { const l = cur1(); if (l && (l.ids.length || l.end) && l.code === 200 && Date.now() - l.at < 18e5) return showFound(); fetchMore(true); }
+/* what is known already shows at once; anything older than half an hour is asked again, and nothing at all after a minute */
+function look() { const l = cur1(); if (l && (l.ids.length || l.end) && l.code === 200 && Date.now() - l.at < (l.ids.length ? 18e5 : 6e4)) return showFound(); fetchMore(true); }
 const note4 = code => code === 0 ? [I.offline, "You're offline", 'Discover needs the internet. Everything in your library still works.'] : code === 401 || code === 403 ? [I.warn, "Steam didn't accept your key", 'It may have been removed or replaced on Steam. Connect again with the key from its key page.'] : code === 429 ? [I.warn, 'Too many searches', 'Steam asks for a short break. Try again in a minute.'] : [I.warn, "Steam isn't answering", 'This is on their side. Try again in a minute.'];
 const skels = n => '<div class="skel"></div>'.repeat(n);
 function showFound() {

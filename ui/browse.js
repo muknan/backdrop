@@ -32,9 +32,9 @@ function filterPop(b) {
 function fsync() {                                                  // the parts of the panel and the page that say what the filters are doing
   const far = S.view === 'discover', f = cur(), n = $('#fn'), e = $('#fl'), l = far ? cur1() : null, t = $('#fs'), d = $('#dl'), many = l && !l.busy && l.code === 200; if (e) e.textContent = flabel(f);
   if (t) t.textContent = S.by ? (many ? plural(l.total, 'wallpaper') : '') : fwords(f) || 'Steam Workshop'; if (d) d.textContent = { match: 'Best match', ...DS }[sortNow()];
-  if (!n) return; n.textContent = far ? (many ? `${l.total.toLocaleString('en')} found` : '') : `${list().length} found`; $('#pop [data-act=fclear]').disabled = !fcount(f); $('#funk').toggleAttribute('data-off', !f.min); $('#funk .sw').disabled = !f.min;
+  if (!n) return; n.textContent = !far ? `${list().length} found` : l?.total || many ? `${l.total.toLocaleString('en')} found` : !l || l.busy ? 'Searching…' : 'No answer'; $('#pop [data-act=fclear]').disabled = !fcount(f); $('#funk').toggleAttribute('data-off', !f.min); $('#funk .sw').disabled = !f.min;
 }
-function ffresh() { if (S.view === 'discover') { $('#page').scrollTop = 0; later('disc', 250, look); } else libGrid(); fsync(); }
+function ffresh() { if (S.view === 'discover') { const l = cur1(); if (l && !l.busy && l.code !== 200) lists.delete(shopKey()); $('#page').scrollTop = 0; later('disc', 250, look); } else libGrid(); fsync(); }
 
 const BROWSE = {
   filter: filterPop, ftype: b => { cur().type = b.dataset.v; press(b); ffresh(); }, fmin: b => { cur().min = +b.dataset.v; press(b); ffresh(); },
