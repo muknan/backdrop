@@ -1,0 +1,197 @@
+# Builds Backdrop for every system, drives the macOS and Linux versions on real desktops and looks at the screen.
+name: Build
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  shared:
+    name: Shared part
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Checks
+        run: |
+          g++ -std=c++20 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Wno-misleading-indentation -o /tmp/test shared/core.cpp shared/test.cpp
+          BACKDROP_TEST=1 BACKDROP_MINUTE_MS=100 /tmp/test "$(mktemp -d)"
+      - name: Pages and icons
+        run: |
+          pip install --quiet fonttools brotli
+          python3 shared/icons.py /tmp/icons
+          python3 shared/pages.py pages /tmp/icons
+      - uses: actions/upload-artifact@v7
+        with: { name: pages, path: pages }
+
+  clips:
+    name: Clips for the tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        id: had
+        with: { path: clips, key: "clips-${{ hashFiles('shared/clips.sh') }}" }
+      - if: steps.had.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          bash shared/clips.sh clips
+      - uses: actions/upload-artifact@v7
+        with: { name: clips, path: clips }
+
+  linux:
+    name: Linux ${{ matrix.cpu }}
+    needs: shared
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cpu: x86_64, on: ubuntu-22.04 }
+          - { cpu: arm64, on: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.on }}
+    env:
+      NFPM: 2.49.2
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: pages, path: pages }
+      - name: Tools
+        run: |
+          get() { for _ in 1 2 3; do sudo timeout -k 5 150 apt-get -qq -o Acquire::http::Timeout=15 -o Acquire::Retries=3 "$@" && return 0; sudo dpkg --configure -a; done; return 1; }          # the package servers sometimes stop answering
+          get update
+          get install -y g++ pkg-config libgtk-3-dev libgtk-layer-shell-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libepoxy-dev libmpv-dev libwayland-dev libx11-dev libxext-dev python3-pil >/dev/null
+          cpu=$(uname -m); [ "$cpu" = aarch64 ] && cpu=arm64 sum=c8fbda66464c76d0dff238ac6edbca5d818c14b333a10611f7dd9a492b7cefde || sum=494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15
+          curl -fsSL -o /tmp/nfpm.tar.gz "https://github.com/goreleaser/nfpm/releases/download/v$NFPM/nfpm_${NFPM}_Linux_$cpu.tar.gz"
+          echo "$sum  /tmp/nfpm.tar.gz" | sha256sum -c && sudo tar -C /usr/local/bin -xzf /tmp/nfpm.tar.gz nfpm
+      - name: Build
+        run: bash linux/build.sh pages out
+      - name: Pack
+        run: bash linux/package.sh out packages
+      - name: The plain archive, put in a home folder and taken away again
+        run: |
+          export HOME=$(mktemp -d); tar -C "$HOME" -xzf packages/*.tar.gz; cd "$HOME"/Backdrop-*
+          ./install.sh; "$HOME/.local/bin/backdrop" --version; test -s "$HOME/.local/share/applications/backdrop.desktop"
+          ./install.sh; ./install.sh --remove; test -z "$(find "$HOME/.local" -type f -o -type l)"
+      - uses: actions/upload-artifact@v7
+        with: { name: 'release-linux-${{ matrix.cpu }}', path: packages }
+
+  desktops:
+    name: ${{ matrix.desktop }} on ${{ matrix.image }}
+    needs: [linux, clips]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: 'ubuntu:22.04', desktop: xfce }
+          - { image: 'ubuntu:24.04', desktop: xfce, arch: arm64, on: ubuntu-24.04-arm }
+          - { image: 'ubuntu:24.04', desktop: sway }
+          - { image: 'ubuntu:24.04', desktop: gnome }
+          - { image: 'ubuntu:26.04', desktop: gnome }
+          - { image: 'debian:12', desktop: mate }
+          - { image: 'debian:13', desktop: cinnamon }
+          - { image: 'debian:13', desktop: kde }
+          - { image: 'fedora:latest', desktop: sway }
+          - { image: 'opensuse/tumbleweed:latest', desktop: sway }
+          - { image: 'archlinux:latest', desktop: sway }
+    runs-on: ${{ matrix.on || 'ubuntu-24.04' }}
+    container:
+      image: ${{ matrix.image }}
+      options: --privileged --shm-size=1g
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: clips, path: clips }
+      - uses: actions/download-artifact@v8
+        with: { name: "release-linux-${{ matrix.arch || 'x86_64' }}", path: packages }
+      - name: Install it, and a desktop
+        run: bash linux/setup.sh ${{ matrix.desktop }} packages
+      - name: Use it
+        timeout-minutes: 8
+        run: |
+          chown -R he "$PWD"
+          runuser -u he -- env -u XDG_RUNTIME_DIR HOME=/home/he USER=he bash linux/try.sh ${{ matrix.desktop }} clips shots
+      - if: always()
+        run: echo "name=shots-${{ matrix.desktop }}-$(echo '${{ matrix.image }}' | tr ':/' '--')" >>"$GITHUB_ENV"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: '${{ env.name }}', path: shots }
+
+  mac:
+    name: macOS
+    needs: [shared, clips]
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: pages, path: pages }
+      - uses: actions/download-artifact@v8
+        with: { name: clips, path: clips }
+      - name: Build
+        run: |
+          python3 -m venv /tmp/py && /tmp/py/bin/pip install --quiet pillow && echo /tmp/py/bin >>"$GITHUB_PATH"
+          PATH=/tmp/py/bin:$PATH bash mac/build.sh pages out
+      - uses: actions/upload-artifact@v7
+        with: { name: release-macos, path: out/*.dmg }
+      - name: Use it
+        timeout-minutes: 8
+        run: bash mac/try.sh out/Backdrop.app clips shots
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: shots-macos, path: shots }
+
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        shell: pwsh
+        run: ./build.ps1
+      - name: Pack
+        shell: pwsh
+        run: ./tools/pack.ps1 -From out -To packages
+      - name: Install it, look whether it runs, and take it away again
+        shell: pwsh
+        run: ./tools/try_setup.ps1 (Get-Item packages/*-setup.exe).FullName -Pictures "$PWD/shots"
+      - uses: actions/upload-artifact@v7
+        with: { name: release-windows, path: packages }
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: shots-windows, path: shots }
+
+  windows-arm:
+    name: Windows on ARM
+    needs: windows
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: release-windows, path: packages }
+      - name: Install it, look whether it runs, and take it away again
+        shell: pwsh
+        run: ./tools/try_setup.ps1 (Get-Item packages/*-setup.exe).FullName -Pictures "$PWD/shots"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: shots-windows-arm, path: shots }
+
+  # a tag such as v0.7.0 puts the files of this very run into a draft on the releases page, with that version's part of CHANGELOG.md
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, desktops, mac, windows, windows-arm]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: 'release-*', merge-multiple: true, path: files }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}; grep -q "VERSION \"$version\"" src/version.h
+          awk -v v="$version" '/^## /{on = $2 == v; next} on' CHANGELOG.md >/tmp/notes.md; test -s /tmp/notes.md
+          cd files; test "$(ls | wc -l)" = 10; sha256sum -- * >SHA256SUMS.txt; cat SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --draft --title "Backdrop $version" --notes-file /tmp/notes.md -- *

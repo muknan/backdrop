@@ -2,6 +2,9 @@
 /* The page's side of the wire. It posts "number\nword\nrest"; answers come back as JSON with "t" saying what they are.
    C is what the controller last said (it alone decides what plays); S is what this window shows. */
 const host = window.chrome?.webview;
+/* Windows is the one it was made for. The programs for macOS and Linux say so before this runs, and what their desktop allows (see shared/ui/port.js). */
+const OS = window.BD?.os ?? 'win', CAN = window.BD?.can ?? { front: true, cover: true, tray: true }, PICS_AT = window.BD?.pics ?? 'https://pics.backdrop/', SEP = OS === 'win' ? '\\' : '/';
+const by = (win, mac, linux = mac) => ({ win, mac, linux }[OS]), PC = by('PC', 'Mac', 'computer');
 let C = null, seq = 0, sent = 0, papersAt = 0;
 const say = (word, rest, files) => { const m = `${++seq}\n${word}${rest === undefined ? '' : '\n' + rest}`; if (files) host?.postMessageWithAdditionalObjects(m, files); else host?.postMessage(m); return seq; };
 const ask = order => { sent = say('do', order); };                 // answers that were on their way before this one no longer count

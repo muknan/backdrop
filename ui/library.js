@@ -4,19 +4,19 @@ const F = {}, META = {};                                            // by file: 
 let LIB = [], OWN = [], GHOST = null;
 const RAW = {}, OPTIONS = {};                                       // by file: the options its artist wrote, and the same sorted out (see options.js)
 const GENRES = new Set('Abstract,Animal,Anime,Cartoon,CGI,Cyberpunk,Fantasy,Game,Girls,Guys,Landscape,Medieval,Memes,MMD,Music,Nature,Pixel art,Relaxing,Retro,Sci-Fi,Sports,Technology,Television,Vehicle,Unspecified'.split(','));
-const VIDEOS = /\.(mp4|m4v|mov|wmv|avi|mkv|webm)$/i, PICTURES = /\.(jpe?g|png|bmp|webp|jxr|tiff?)$/i;
+const VIDEOS = by(/\.(mp4|m4v|mov|wmv|avi|mkv|webm)$/i, /\.(mp4|m4v|mov)$/i, /\.(mp4|m4v|mov|wmv|avi|mkv|webm)$/i), PICTURES = by(/\.(jpe?g|png|bmp|webp|jxr|tiff?)$/i, /\.(jpe?g|png|bmp|webp|heic|avif|tiff?)$/i, /\.(jpe?g|png|bmp|webp|avif|tiff?)$/i);
 const parse = t => { try { return JSON.parse(t); } catch { return null; } };
-const nameOf = f => f.slice(f.lastIndexOf('\\') + 1).replace(/\.[^.]+$/, '');
+const nameOf = f => f.slice(f.lastIndexOf(SEP) + 1).replace(/\.[^.]+$/, '');
 const RES = /^(\d+ x \d+|Standard Definition|Ultrawide.*|Dual.*|Triple.*|Portrait.*|Other resolution|Dynamic resolution)$/;
 
 function build(items, cache) {
   const c = parse(cache), more = new Map((c?.wallpapers ?? []).map(w => [String(w.workshopid), w])), out = [];
   for (const it of items) {
-    const p = parse(it.p), kind = String(p?.type ?? '').toLowerCase(); if (!p || !/^\d+$/.test(it.id)) continue; const live = { scene: 'Scene', web: 'Web' }[kind]; if (!live && (kind !== 'video' || typeof p.file !== 'string')) continue;
-    const own = f => typeof f === 'string' && f && !/(^|[\\/])\.\.([\\/]|$)|:|^[\\/]/.test(f) ? f.replaceAll('/', '\\') : '', file = live ? 'project.json' : own(p.file); if (!file) continue;                   // a wallpaper may only name a file in its own folder
-    if (live) { const k = `${it.dir}\\${file}`; RAW[k] = p.general?.properties; delete OPTIONS[k]; }
+    const p = parse(it.p), kind = String(p?.type ?? '').toLowerCase(); if (!p || !/^\d+$/.test(it.id)) continue; const live = { scene: 'Scene', web: 'Web' }[kind]; if (live ? OS !== 'win' : kind !== 'video' || typeof p.file !== 'string') continue;
+    const own = f => typeof f === 'string' && f && !/(^|[\\/])\.\.([\\/]|$)|:|^[\\/]/.test(f) ? f.replaceAll(/[\\/]/g, SEP) : '', file = live ? 'project.json' : own(p.file); if (!file) continue;                   // a wallpaper may only name a file in its own folder
+    if (live) { const k = it.dir + SEP + file; RAW[k] = p.general?.properties; delete OPTIONS[k]; }
     const m = more.get(it.id), tags = String(m?.tags ?? '').split(',').map(t => t.trim()).concat(p.tags ?? []);
-    out.push({ id: it.id, title: String(p.title ?? m?.title ?? (live ? 'A wallpaper' : nameOf(file))), file: `${it.dir}\\${file}`, type: live ?? 'Video', ...(live && own(p.preview) ? { preview: `${it.dir}\\${own(p.preview)}` } : {}), steam: it.id, genre: tags.find(t => GENRES.has(t)) ?? '', res: tags.find(t => RES.test(t)) ?? '', rating: tags.find(t => /^(Everyone|Questionable|Mature)$/.test(t)) ?? String(p.contentrating ?? ''), added: +(m?.subscriptiondate || it.at), by: c?.users?.[m?.authorsteamid] ?? '', byId: String(m?.authorsteamid ?? '') });
+    out.push({ id: it.id, title: String(p.title ?? m?.title ?? (live ? 'A wallpaper' : nameOf(file))), file: it.dir + SEP + file, type: live ?? 'Video', ...(live && own(p.preview) ? { preview: it.dir + SEP + own(p.preview) } : {}), steam: it.id, genre: tags.find(t => GENRES.has(t)) ?? '', res: tags.find(t => RES.test(t)) ?? '', rating: tags.find(t => /^(Everyone|Questionable|Mature)$/.test(t)) ?? String(p.contentrating ?? ''), added: +(m?.subscriptiondate || it.at), by: c?.users?.[m?.authorsteamid] ?? '', byId: String(m?.authorsteamid ?? '') });
   }
   LIB = out;
 }
@@ -25,9 +25,9 @@ function build(items, cache) {
 const store = () => say('save', JSON.stringify({ v: 1, favs: [...S.favs], hidden: [...S.hidden], sort: S.sort, size: S.size, own: OWN, hid: [...S.hid], hidBy: [...S.hidBy], left: [...S.left], opt: S.opt }));
 const all = () => [...OWN, ...LIB], nothing = () => !all().length;
 const get = id => OWN.find(w => w.id === id) ?? LIB.find(w => w.id === id) ?? (GHOST?.id === id ? GHOST : undefined);
-const known = p => { if (get(p.id)) return; GHOST = { id: p.id, title: p.title, file: p.file, type: PICTURES.test(p.file) ? 'Picture' : /\\project\.json$/i.test(p.file) ? 'Scene' : 'Video', genre: '', res: '', rating: '', added: 0, by: '' }; if (!F[p.file]) say('facts', p.file); };      // on the desktop, but not in the library
+const known = p => { if (get(p.id)) return; GHOST = { id: p.id, title: p.title, file: p.file, type: PICTURES.test(p.file) ? 'Picture' : /[\\/]project\.json$/i.test(p.file) ? 'Scene' : 'Video', genre: '', res: '', rating: '', added: 0, by: '' }; if (!F[p.file]) say('facts', p.file); };      // on the desktop, but not in the library
 const fact = w => F[w?.file], keyOf = w => fact(w)?.key;
-const img = w => { const f = fact(w); return f?.has ? `https://pics.backdrop/${f.pic}${isLive(w) && f.at ? `?${f.at}` : ''}` : ''; };
+const img = w => { const f = fact(w); return f?.has ? `${PICS_AT}${f.pic}${isLive(w) && f.at ? `?${f.at}` : ''}` : ''; };
 const light = w => isLive(w) ? recOf(w) : C?.light[keyOf(w)], missingFile = w => fact(w)?.ok === false && !light(w);
 const film = w => light(w) ? `https://copies.backdrop/${light(w)}` : fact(w)?.ok && !isLive(w) ? fact(w).url : '';
 const shows = w => !S.hidden.has(w.id) && !S.left.has(w.id) && (S.mature || w.rating !== 'Mature');
@@ -69,7 +69,7 @@ function addFiles(files) {
   waiting = { good, bad }; say('facts', good.map(line).join('\n'));
 }
 function added() {
-  const { good, bad } = waiting; waiting = null; const have = f => all().find(w => w.file.toLowerCase() === f.toLowerCase()), fresh = good.filter(f => !have(f) && F[f]?.ok), old = good.filter(have).map(have);
+  const { good, bad } = waiting; waiting = null; const same = f => OS === 'linux' ? f : f.toLowerCase(), have = f => all().find(w => same(w.file) === same(f)), fresh = good.filter(f => !have(f) && F[f]?.ok), old = good.filter(have).map(have);
   const now = fresh.map((f, i) => ({ id: 'f' + F[f].key, title: nameOf(f), file: f, type: PICTURES.test(f) ? 'Picture' : 'Video', genre: '', res: '', rating: '', added: Date.now() / 1000 + (fresh.length - i) / 1000, by: '' }));
   old.forEach(w => S.hidden.delete(w.id)); OWN = [...now, ...OWN]; if (S.firstrun) S.firstrun = false; store(); askStills();
   const ids = new Set([...now, ...old].map(w => w.id)), rest = bad ? ` ${plural(bad, 'file')} can't be used.` : '', p = plOf(inPl()), fresher = () => { const c = $$('#page .card').filter(c => ids.has(c.dataset.id)); c.forEach(x => x.classList.add('fresh')); c[0]?.scrollIntoView({ block: 'nearest' }); return c[0]; };

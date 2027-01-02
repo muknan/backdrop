@@ -622,7 +622,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_TIMECHANGE: Round(); return 0;
     case WM_INPUT: OnInput((HRAWINPUT)l); break;                                   // and Windows tidies up after it
     case WM_ENDSESSION: if (w) { ShowPointer(true); Save(); } return 0;
-    case WM_DESTROY: ShowPointer(true); IconsBack(); if (!g_paint.what.empty()) Unpaint(g_paint.what); Save(); Keys(false); if (g_window) PostMessage(g_window, WM_CLOSE, 0, 0); if (g_tray.cbSize) Shell_NotifyIcon(NIM_DELETE, &g_tray); for (auto& s : g_screens) { for (auto* q : {&s->now, &s->next}) if (*q) (*q)->Quit(); DropStill(*s); } PostQuitMessage(0); return 0;
+    case WM_DESTROY: ShowPointer(true); IconsBack(); if (!g_paint.what.empty()) Unpaint(g_paint.what); Save(); Keys(false); if (HWND open = g_window ? g_window : FindWindow((kClass + L"Window").c_str(), nullptr)) PostMessage(open, WM_CLOSE, 0, 0); if (g_tray.cbSize) Shell_NotifyIcon(NIM_DELETE, &g_tray); for (auto& s : g_screens) { for (auto* q : {&s->now, &s->next}) if (*q) (*q)->Quit(); DropStill(*s); } PostQuitMessage(0); return 0;
   }
   return DefWindowProc(h, m, w, l);
 }

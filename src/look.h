@@ -1,6 +1,10 @@
 // Colour steps, written the way the interface writes them: "saturate(1.45) contrast(1.08)", "warm". Shared by what plays a wallpaper and what shows a small picture of it.
 #pragma once
-#include "common.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <string>
+#include <vector>
 struct Step { float m[12]; };
 inline std::vector<Step> ParseLook(const std::string& s) {
   std::vector<Step> out; size_t i = 0;

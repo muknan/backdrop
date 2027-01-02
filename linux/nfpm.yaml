@@ -1,0 +1,39 @@
+# What goes where in the .deb, .rpm and Arch packages. package.sh fills in the three names.
+name: backdrop
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+release: "1"
+section: graphics
+priority: optional
+maintainer: "Mukul Nanda <90479242+muknan@users.noreply.github.com>"
+homepage: https://github.com/muknan/backdrop
+description: |
+  Light live wallpapers
+  Backdrop plays a video or a picture as your desktop background and gets out
+  of the way: it stops while nobody can see it. With a library, playlists,
+  app rules and a search of the Steam Workshop.
+contents:
+  - { src: "${BUILT}/backdrop", dst: /usr/lib/backdrop/backdrop, file_info: { mode: 0755 } }
+  - { src: "${BUILT}/backdrop-window", dst: /usr/lib/backdrop/backdrop-window, file_info: { mode: 0755 } }
+  - { src: "${BUILT}/tray.png", dst: /usr/lib/backdrop/tray.png, file_info: { mode: 0644 } }
+  - { src: "${BUILT}/ui", dst: /usr/lib/backdrop/ui, type: tree }
+  - { src: /usr/lib/backdrop/backdrop, dst: /usr/bin/backdrop, type: symlink }
+  - { src: backdrop.desktop, dst: /usr/share/applications/backdrop.desktop, file_info: { mode: 0644 } }
+  - { src: "${BUILT}/icons/16.png", dst: /usr/share/icons/hicolor/16x16/apps/backdrop.png, file_info: { mode: 0644 } }
+  - { src: "${BUILT}/icons/24.png", dst: /usr/share/icons/hicolor/24x24/apps/backdrop.png, file_info: { mode: 0644 } }
+  - { src: "${BUILT}/icons/32.png", dst: /usr/share/icons/hicolor/32x32/apps/backdrop.png, file_info: { mode: 0644 } }
+  - { src: "${BUILT}/icons/48.png", dst: /usr/share/icons/hicolor/48x48/apps/backdrop.png, file_info: { mode: 0644 } }
+  - { src: "${BUILT}/icons/64.png", dst: /usr/share/icons/hicolor/64x64/apps/backdrop.png, file_info: { mode: 0644 } }
+  - { src: "${BUILT}/icons/128.png", dst: /usr/share/icons/hicolor/128x128/apps/backdrop.png, file_info: { mode: 0644 } }
+  - { src: "${BUILT}/icons/256.png", dst: /usr/share/icons/hicolor/256x256/apps/backdrop.png, file_info: { mode: 0644 } }
+  - { src: "${BUILT}/icons/512.png", dst: /usr/share/icons/hicolor/512x512/apps/backdrop.png, file_info: { mode: 0644 } }
+overrides:
+  deb:
+    depends: ["libgtk-3-0t64 | libgtk-3-0", libgtk-layer-shell0, "libwebkit2gtk-4.1-0 (>= 2.40)", libsoup-3.0-0, libepoxy0, libwayland-client0, libx11-6, libxext6, "libmpv2 | libmpv1", gstreamer1.0-plugins-good]
+    recommends: [gstreamer1.0-libav, libayatana-appindicator3-1]
+  rpm:
+    depends: ["libgtk-3.so.0()(64bit)", "libgtk-layer-shell.so.0()(64bit)", "libwebkit2gtk-4.1.so.0()(64bit)", "libsoup-3.0.so.0()(64bit)", "libepoxy.so.0()(64bit)", "libmpv.so.2()(64bit)", "(gstreamer1-plugins-good or gstreamer-plugins-good)"]
+    recommends: ["libayatana-appindicator3.so.1()(64bit)", gstreamer1-plugin-libav, gstreamer-plugins-libav]
+  archlinux:
+    depends: [gtk3, gtk-layer-shell, webkit2gtk-4.1, libsoup3, libepoxy, mpv, gst-plugins-good, gst-libav, libayatana-appindicator]

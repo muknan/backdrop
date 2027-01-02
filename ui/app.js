@@ -109,7 +109,7 @@ function list() {
 }
 
 function library() {
-  if (nothing()) return $('#page').innerHTML = `<div class="head"><div class="ttl"><h1>Library</h1></div></div><div class="empty">${ic(I.folder)}<h2>No wallpapers yet</h2><p>Add videos and pictures you already have. You can also drop files anywhere in this window.</p><div class="row"><button class="btn pri" data-act="add">Add files</button><button class="btn" data-view="discover">Find some in Discover</button></div></div>`;
+  if (nothing()) return $('#page').innerHTML = `<div class="head"><div class="ttl"><h1>Library</h1></div></div><div class="empty">${ic(I.folder)}<h2>No wallpapers yet</h2><p>Add videos and pictures you already have. You can also drop files anywhere in this window.</p><div class="row"><button class="btn pri" data-act="add">Add files</button>${OS === 'mac' ? '' : '<button class="btn" data-view="discover">Find some in Discover</button>'}</div></div>`;
   $('#page').innerHTML = `<div class="head"><div class="ttl"><h1>Library</h1><span class="mut" id="cnt"></span></div><div class="tools">${searchBox('lq', S.q, 'Search your library')}
     <button class="btn" data-act="favonly" aria-pressed="${S.favOnly}" aria-label="Favourites" data-tip="Favourites">${ic(S.favOnly ? I.heartOn : I.heart)}<span class="lbl">Favourites</span></button><button class="btn" data-act="sort" aria-haspopup="menu">${wide('sl', Object.values(SORTS))}${ic(I.down)}</button>${filterBtn(S.lf)}<button class="btn" data-act="add" aria-label="Add files" data-tip="Add files">${ic(I.add)}<span class="lbl">Add files</span></button></div></div><div id="res"></div>`;
   libGrid();
@@ -170,8 +170,8 @@ function wmenu(a, id) {
 }
 function moreItems(id) {                                 // the same lower half in a card's menu and in the details sheet
   const w = get(id), listed = w !== GHOST;
-  return (sheetId === id && listed ? mi('Make a copy with these settings…', () => copyWp(id), { ic: I.copy }) + mi('Use these settings for all…', () => forAll(id), { ic: I.all }) + '<hr>' : '') + (w.steam ? mi('Open on Steam', () => say('steam', w.steam), { ic: I.globe }) : '') + mi('Show in File Explorer', () => say('reveal', w.file), { ic: I.folder })
-    + (!listed ? '' : w.base ? mi('Delete this copy', () => drop(id), { ic: I.del, bad: 1 }) : w.steam ? mi('Hide from library', () => hide(id), { ic: I.hide }) + mi('Remove…', () => removeIt(id), { ic: I.del, bad: 1 }) : mi('Remove from library', () => drop(id), { ic: I.x }));
+  return (sheetId === id && listed ? mi('Make a copy with these settings…', () => copyWp(id), { ic: I.copy }) + mi('Use these settings for all…', () => forAll(id), { ic: I.all }) + '<hr>' : '') + (w.steam ? mi('Open on Steam', () => say('steam', w.steam), { ic: I.globe }) : '') + mi(by('Show in File Explorer', 'Show in Finder', 'Show in its folder'), () => say('reveal', w.file), { ic: I.folder })
+    + (!listed ? '' : w.base ? mi('Delete this copy', () => drop(id), { ic: I.del, bad: 1 }) : w.steam ? mi('Hide from library', () => hide(id), { ic: I.hide }) + (OS === 'win' ? mi('Remove…', () => removeIt(id), { ic: I.del, bad: 1 }) : '') : mi('Remove from library', () => drop(id), { ic: I.x }));
 }
 
 /* ---------- menus, dialogs, notices ---------- */
@@ -214,7 +214,7 @@ function soundPop(a) {
 /* ---------- first run, frame ---------- */
 function firstRun() {
   const pics = list().slice(0, 12), p = S.playlists.find(x => itemsOf(x).length);
-  $('#page').innerHTML = `<div class="fr"><div><h1>Your wallpapers are already here</h1><p>Found ${plural(all().length, 'wallpaper')} from Wallpaper Engine${p ? `, with your ${esc(short(p.name, 30))} playlist` : ''}. Nothing was moved or changed.</p><div class="sheetl"><div class="sr"><div>Start with Windows<small>Your wallpaper comes back when you sign in.</small></div>${sw('start', S.start, 'Start with Windows')}</div></div><div class="row">${p ? `<button class="btn pri" data-act="frplay" data-pl="${p.id}">Play my ${esc(short(p.name, 30))} playlist</button><button class="btn" data-act="frgo">Look around first</button>` : '<button class="btn pri" data-act="frgo">Choose a wallpaper</button>'}</div></div><div class="wallx" aria-hidden="true">${pics.map(w => `<img ${src(w)} data-of="${w.id}" alt="">`).join('')}</div></div>`;
+  $('#page').innerHTML = `<div class="fr"><div><h1>Your wallpapers are already here</h1><p>Found ${plural(all().length, 'wallpaper')} from Wallpaper Engine${p ? `, with your ${esc(short(p.name, 30))} playlist` : ''}. Nothing was moved or changed.</p><div class="sheetl"><div class="sr"><div>${STARTS}<small>Your wallpaper comes back when you sign in.</small></div>${sw('start', S.start, STARTS)}</div></div><div class="row">${p ? `<button class="btn pri" data-act="frplay" data-pl="${p.id}">Play my ${esc(short(p.name, 30))} playlist</button><button class="btn" data-act="frgo">Look around first</button>` : '<button class="btn pri" data-act="frgo">Choose a wallpaper</button>'}</div></div><div class="wallx" aria-hidden="true">${pics.map(w => `<img ${src(w)} data-of="${w.id}" alt="">`).join('')}</div></div>`;
 }
 function render() {
   const v = S.view; closePop(true); closeModal(); closeSheet();
@@ -251,7 +251,7 @@ const rePop = fn => { const a = popFrom; closePop(true); fn(a); };
 /* recording a shortcut: the controller lets go of its own ones meanwhile, or pressing one would run it */
 let rec = null;
 function record(b) { if (rec === b) return stopRec(); stopRec(); rec = b; say('do', 'keys\toff'); b.classList.add('rec'); b.textContent = 'Press the keys…'; }
-function stopRec() { if (!rec) return; const b = rec; rec = null; b.classList.remove('rec'); b.textContent = S.keys[b.dataset.k] ?? 'None'; ask('keys\ton'); }
+function stopRec() { if (!rec) return; const b = rec; rec = null; b.classList.remove('rec'); b.textContent = keyText(S.keys[b.dataset.k]); ask('keys\ton'); }
 
 document.addEventListener('click', e => {
   const t = e.target; if (rec && t !== rec) stopRec();
@@ -264,8 +264,8 @@ document.addEventListener('contextmenu', e => { if (e.target.closest('input')) r
 document.addEventListener('input', e => { const i = e.target; if (i.id === 'lq') { S.q = i.value; $('.search .clr').hidden = !i.value; libGrid(); } if (i.id === 'dq') { S.dq = i.value; $('.search .clr').hidden = !i.value; if (!i.value.trim()) S.qsort = null; fsync(); later('disc', i.value.trim() ? 450 : 60, () => { if (S.view === 'discover' && !S.by) { $('#page').scrollTop = 0; look(); } }); } });
 document.addEventListener('keydown', e => {
   if (rec) { e.preventDefault(); if (e.key === 'Escape') return stopRec(); if (['Control', 'Alt', 'Shift', 'Meta', 'AltGraph'].includes(e.key)) return; const b = rec, k = b.dataset.k; if (e.key === 'Backspace') { put(`key.${k}`, ''); settled(); return stopRec(); }
-    const key = { ' ': 'Space', ArrowRight: 'Right', ArrowLeft: 'Left', ArrowUp: 'Up', ArrowDown: 'Down' }[e.key] ?? (/^Key[A-Z]$|^Digit\d$/.test(e.code) ? e.code.slice(-1) : e.key.length === 1 ? e.key.toUpperCase() : e.key), combo = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', key].filter(Boolean);
-    if (combo.length < 2 || !(e.ctrlKey || e.altKey)) { toast('Use Ctrl or Alt with another key.', null, 5000, true); return stopRec(); } const c = combo.join(' + '), dup = Object.keys(S.keys).find(x => x !== k && S.keys[x] === c); if (dup) { toast(`${c} is already used for “${NAMES[dup]}”.`, null, 5000, true); return stopRec(); }
+    const key = { ' ': 'Space', ArrowRight: 'Right', ArrowLeft: 'Left', ArrowUp: 'Up', ArrowDown: 'Down' }[e.key] ?? (/^Key[A-Z]$|^Digit\d$/.test(e.code) ? e.code.slice(-1) : e.key.length === 1 ? e.key.toUpperCase() : e.key), cmd = OS === 'mac' && e.metaKey, combo = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', cmd && 'Cmd', key].filter(Boolean);
+    if (combo.length < 2 || !(e.ctrlKey || e.altKey || cmd)) { toast(by('Use Ctrl or Alt with another key.', 'Use Control, Option or Command with another key.'), null, 5000, true); return stopRec(); } const c = combo.join(' + '), dup = Object.keys(S.keys).find(x => x !== k && S.keys[x] === c); if (dup) { toast(`${keyText(c)} is already used for “${NAMES[dup]}”.`, null, 5000, true); return stopRec(); }
     put(`key.${k}`, c); settled(); return stopRec(); }
   const p = $('#pop'), m = $('#modal');
   if (e.key === 'Escape') { if (!p.hidden) return closePop(); if (!m.hidden) return closeModal(); if (!$('#sheet').hidden) return closeSheet(); const s = document.activeElement; if (s?.type === 'search' && s.value) return $('.clr', s.parentElement).click(); return; }
@@ -273,11 +273,11 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Tab') { const box = !p.hidden ? p : !m.hidden ? m : null; if (box) { const r = $$('button, input, select, [href]', box).filter(x => x.offsetParent && !x.hidden && !x.disabled), i = r.indexOf(document.activeElement); if (e.shiftKey ? i <= 0 : i === r.length - 1) { e.preventDefault(); r[e.shiftKey ? r.length - 1 : 0]?.focus(); } } return; }
   const typing = /^(INPUT|SELECT)$/.test(document.activeElement?.tagName);
   if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); return outOne(); }
-  if (((e.key === '/' && !typing) || (e.ctrlKey && e.key.toLowerCase() === 'f')) && m.hidden) { const s = $('#page .search input'); if (s) { e.preventDefault(); closeSheet(); s.focus(); s.select(); } return; }
+  if (((e.key === '/' && !typing) || ((OS === 'mac' ? e.metaKey : e.ctrlKey) && e.key.toLowerCase() === 'f')) && m.hidden) { const s = $('#page .search input'); if (s) { e.preventDefault(); closeSheet(); s.focus(); s.select(); } return; }
   if (!$('#sheet').hidden && m.hidden && p.hidden && !typing && ['ArrowLeft', 'ArrowRight'].includes(e.key)) { e.preventDefault(); return sheetStep(e.key === 'ArrowRight' ? 1 : -1); }
   const c = document.activeElement?.closest?.('.card'); if (!c || typing) return;
   if (e.key.toLowerCase() === 'f' && !e.ctrlKey && m.hidden && !c.dataset.far) return fav(c.dataset.id);
-  if (e.key === 'Delete' && m.hidden && S.view === 'library') return get(c.dataset.id)?.steam && !get(c.dataset.id).base ? removeIt(c.dataset.id) : drop(c.dataset.id);
+  if (e.key === 'Delete' && m.hidden && S.view === 'library') return get(c.dataset.id)?.steam && !get(c.dataset.id).base ? (OS === 'win' ? removeIt : hide)(c.dataset.id) : drop(c.dataset.id);
   if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) && m.hidden) { e.preventDefault(); A.more($('.more', c), c.dataset.id); return; }
   if (e.key.startsWith('Arrow')) { const r = $$('.card:not([hidden])', c.parentElement), i = r.indexOf(c), cols = r.filter(x => x.offsetTop === r[0].offsetTop).length, n = r[i + { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols }[e.key]]; if (n) { e.preventDefault(); $('.shot', n).focus(); n.scrollIntoView({ block: 'nearest' }); } }
 });

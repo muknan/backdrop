@@ -1,0 +1,10 @@
+/* Only on macOS and Linux, after app.css: their own letters, an icon font anyone may pass on, and room for the window buttons where that system has them. */
+@font-face { font-family: "Backdrop Icons"; src: url(icons.woff2) format("woff2"); font-display: block; }
+.ic { font-family: "Backdrop Icons"; }
+body { -webkit-user-select: none; } input { -webkit-user-select: text; }
+[data-os=mac] { --font: -apple-system, system-ui, sans-serif; --display: -apple-system, system-ui, sans-serif; }
+[data-os=linux] { --font: system-ui, "Inter", "Cantarell", "Ubuntu", "Noto Sans", sans-serif; --display: system-ui, "Inter", "Cantarell", "Ubuntu", "Noto Sans", sans-serif; }
+.cap-btn .ic, .search .clr .ic { font-size: 14px; }
+[data-os=mac] .cap-btn, [data-os=mac] #tabs [data-view=discover] { display: none; }
+[data-os=mac] .brand { padding-left: 86px; } [data-os=mac] .wc > .ib { margin-right: 14px; }
+::-webkit-scrollbar { width: 12px; height: 12px; } ::-webkit-scrollbar-thumb { background: var(--fieldline); background-clip: padding-box; border: 4px solid transparent; border-radius: 6px; } ::-webkit-scrollbar-corner { background: none; }

@@ -1,0 +1,24 @@
+[Desktop Entry]
+Type=Application
+Name=Backdrop
+GenericName=Live Wallpapers
+Comment=Plays a video or picture as your desktop background
+Exec=backdrop
+Icon=backdrop
+Terminal=false
+Categories=Utility;DesktopSettings;GTK;
+Keywords=wallpaper;background;desktop;video;live;
+StartupWMClass=backdrop
+Actions=next;prev;toggle;
+
+[Desktop Action next]
+Name=Next wallpaper
+Exec=backdrop next
+
+[Desktop Action prev]
+Name=Previous wallpaper
+Exec=backdrop prev
+
+[Desktop Action toggle]
+Name=Pause or play
+Exec=backdrop toggle

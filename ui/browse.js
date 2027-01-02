@@ -18,7 +18,7 @@ const sharpMin = () => { const s = mainScreen(), n = Math.min(s.w, s.h); return 
 const sharp = () => { const s = mainScreen(), k = sharpMin(); return `${MINS[k]}${k < 2160 ? ' and up' : ''} looks sharp on your ${s.w} × ${s.h} screen.`; };
 
 function filterPop(b) {
-  const f = cur(), far = S.view === 'discover', genres = [...(far ? GENRES : new Set(all().map(w => w.genre)))].filter(g => g && g !== 'Unspecified').sort(), types = far ? ['Video', 'Scene', 'Web'] : ['Video', 'Scene', 'Web', 'Picture'].filter(t => all().some(w => w.type === t));
+  const f = cur(), far = S.view === 'discover', genres = [...(far ? GENRES : new Set(all().map(w => w.genre)))].filter(g => g && g !== 'Unspecified').sort(), types = far ? TYPES : ['Video', 'Scene', 'Web', 'Picture'].filter(t => all().some(w => w.type === t));
   const seg = (act, items, on, label) => `<span class="seg wide" role="group" aria-label="${label}">${items.map(([k, t]) => `<button data-act="${act}" data-v="${k}" aria-pressed="${String(on) === String(k)}">${t}</button>`).join('')}</span>`;
   const sr = (k, on, t) => `<div class="fs"><span>${t}</span>${sw(k, on, t)}</div>`;
   pop(b, `<div class="box fbox"><div class="hd"><b>Filters</b><span class="mut" id="fn"></span><button class="btn quiet sm" data-act="fclear">Clear</button></div>

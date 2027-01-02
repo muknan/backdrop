@@ -1,0 +1,47 @@
+"""Makes the icon font of the macOS and Linux versions: python3 icons.py <folder>
+
+Windows has Segoe Fluent Icons built in, but it may not be passed on. Microsoft's Fluent System Icons may (MIT, see the licence
+file that lands beside the font), so the icons the pages use are taken from there and put at the same places.
+Needs fonttools and brotli."""
+import io, json, os, sys, urllib.request
+from fontTools import subset
+from fontTools.ttLib import TTFont
+from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
+
+AT = 'https://raw.githubusercontent.com/microsoft/fluentui-system-icons/22975127fa97406fba794a2e383b2eabd24a82f9/'
+REGULAR = {0xE946: 'info', 0xE922: 'maximize', 0xE713: 'settings', 0xE710: 'add', 0xF384: 'plug_disconnected', 0xEDA2: 'hard_drive', 0xED1A: 'eye_off', 0xEB51: 'heart', 0xE923: 'square_multiple',
+  0xE921: 'subtract', 0xE90B: 'text_bullet_list', 0xE8C8: 'copy', 0xE8BB: 'dismiss', 0xE8B9: 'image', 0xE8B7: 'folder', 0xE8B3: 'select_all_on', 0xE896: 'arrow_download', 0xE7F4: 'desktop', 0xE7E8: 'power',
+  0xE7BA: 'warning', 0xE7B3: 'eye', 0xE77B: 'person', 0xE774: 'globe', 0xE76C: 'chevron_right', 0xE76B: 'chevron_left', 0xE768: 'play', 0xE767: 'speaker_2', 0xE765: 'keyboard', 0xE74F: 'speaker_mute',
+  0xE74D: 'delete', 0xE73E: 'checkmark', 0xE72B: 'arrow_left', 0xE721: 'search', 0xE71C: 'filter', 0xE712: 'more_horizontal', 0xE711: 'dismiss', 0xE70F: 'edit', 0xE70D: 'chevron_down'}
+FILLED = {0xF8AE: 'pause', 0xF5B0: 'play', 0xEB52: 'heart', 0xE893: 'next', 0xE892: 'previous'}
+
+
+def get(name):
+    with urllib.request.urlopen(AT + name, timeout=60) as r:
+        return r.read()
+
+
+def part(kind, want):
+    names, font = json.loads(get(f'fonts/FluentSystemIcons-{kind}.json')), TTFont(io.BytesIO(get(f'fonts/FluentSystemIcons-{kind}.ttf')))
+    at = {to: names[f'ic_fluent_{n}_20_{kind.lower()}'] for to, n in want.items()}
+    o = subset.Options(); o.glyph_names = False; o.notdef_outline = True; o.layout_features = []
+    s = subset.Subsetter(o); s.populate(unicodes=at.values()); s.subset(font)
+    return font, {to: font.getBestCmap()[c] for to, c in at.items()}
+
+
+def main(out):
+    (font, new), (more, filled) = part('Regular', REGULAR), part('Filled', FILLED); order = font.getGlyphOrder()[:]
+    assert font['head'].unitsPerEm == more['head'].unitsPerEm
+    for to, was in filled.items():
+        name = f'filled{to:x}'; font['glyf'].glyphs[name] = more['glyf'][was]; font['hmtx'].metrics[name] = more['hmtx'][was]; order.append(name); new[to] = name
+    font.setGlyphOrder(order); font['glyf'].glyphOrder = order
+    t = CmapSubtable.newSubtable(4); t.platformID, t.platEncID, t.language, t.cmap = 3, 1, 0, new; font['cmap'].tables = [t]
+    font['name'].names = [n for n in font['name'].names if n.nameID in (0, 1, 2, 5, 13, 14)]
+    os.makedirs(out, exist_ok=True); file = os.path.join(out, 'icons.woff2'); font.flavor = 'woff2'; font.save(file)
+    with open(os.path.join(out, 'icons-license.txt'), 'wb') as f:
+        f.write(b'The icons in icons.woff2 are from Fluent System Icons, https://github.com/microsoft/fluentui-system-icons\n\n' + get('LICENSE'))
+    assert set(TTFont(file).getBestCmap()) == set(REGULAR) | set(FILLED), 'an icon is missing'
+    print(len(new), 'icons,', os.path.getsize(file), 'bytes')
+
+
+main(sys.argv[1])

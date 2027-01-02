@@ -1,11 +1,50 @@
 # Backdrop
 
-A very light live wallpaper app for Windows 11. It plays a video behind the desktop icons and gets out of the way: when
-the desktop can't be seen it stops within a fraction of a second, and after a minute the video process is gone.
+A very light live wallpaper app for Windows 11, with preview versions for macOS and Linux. It plays a video behind the
+desktop icons and gets out of the way: when the desktop can't be seen it stops within a fraction of a second, and on
+Windows the video process is gone after a minute.
 
 It has a window with your library, Steam Workshop search, playlists, settings for each wallpaper and app rules, and it
 makes lighter, screen-sized copies of large videos by itself. Scenes and web wallpapers are recorded once and then play
 like any video. Closing the window ends it completely; the wallpaper plays on.
+
+## Get it
+
+Everything is on the [releases page](https://github.com/muknan/backdrop/releases/latest).
+
+| Your system | File |
+|---|---|
+| Windows 11, also on ARM | `windows-setup.exe`, or `windows-x64.zip` to unpack anywhere |
+| macOS 13.3 or later, Apple silicon and Intel | `macos.dmg` |
+| Ubuntu 22.04 or later, Debian 12 or later, Linux Mint, Pop!_OS | `linux-amd64.deb`, `linux-arm64.deb` |
+| Fedora, openSUSE Tumbleweed | `linux-x86_64.rpm`, `linux-aarch64.rpm` |
+| Arch, Manjaro, EndeavourOS, CachyOS | `arch-x86_64.pkg.tar.zst` |
+| Another Linux | `linux-x86_64.tar.gz`, `linux-aarch64.tar.gz`: unpack it and run `./install.sh` |
+
+Backdrop isn't signed with a paid certificate, so the first start needs one more step:
+
+- **Windows** may say that it protected your PC: **More info**, then **Run anyway**.
+- **macOS** refuses at first. Open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**.
+- **Linux**: install the file with your package manager, which also fetches what it needs, for example
+  `sudo apt install ./Backdrop-*-linux-amd64.deb`, `sudo dnf install ./Backdrop-*-linux-x86_64.rpm` or
+  `sudo pacman -U Backdrop-*.pkg.tar.zst`. Fedora and openSUSE come with few video codecs: if Backdrop says that a video
+  can't be played, add them from [RPM Fusion](https://rpmfusion.org) or [Packman](https://en.opensuse.org/Additional_package_repositories#Packman).
+
+## What works where
+
+| | Windows 11 | macOS | Linux |
+|---|---|---|---|
+| Videos and pictures, looks, playlists, app rules, sound | yes | yes | yes |
+| Stops while the desktop is covered | yes | yes | yes, but not on GNOME with Wayland |
+| Scenes and web wallpapers | with Wallpaper Engine | no | no |
+| Searching the Steam Workshop | yes | no | yes, for video wallpapers |
+| Shortcuts that work everywhere | yes | yes | in your desktop's own keyboard settings |
+| Icon by the clock | yes | yes | where the desktop has a place for one |
+| Lighter copies, desktop icons, pointer, lock screen | yes | no | no |
+
+The macOS and Linux versions are young. They are tested automatically on real desktops (see [Building](#building)), but
+not yet by many people. On Linux desktops that draw icons on the desktop, such as KDE, XFCE, Cinnamon and MATE, the
+wallpaper can lie over the icons.
 
 ## What it costs
 
@@ -23,7 +62,8 @@ Decoding 4K for a smaller screen is most of the cost, so a video at the screen's
 
 ## Using it
 
-Run `Backdrop.exe`. Its window opens, and afterwards it sits by the clock.
+Open it. Its window shows your library, and afterwards it sits by the clock. This describes the Windows version; the others
+leave out what the table above says.
 
 - **Library** has what Wallpaper Engine has already downloaded, if it is installed, and any video or picture you add or
   drop on the window. Files are only read, never changed. Click one and it is your wallpaper.
@@ -61,11 +101,15 @@ Backdrop.exe set zoom 120     # also: x, y, flip, speed, vol
 Backdrop.exe set enter "slide 400"   # fade, slide, none, with a length in ms
 ```
 
-Its settings and log are in `%LOCALAPPDATA%\Backdrop`.
+On Linux the same words follow `backdrop`, and there is `state` and `report` besides. On macOS the program is
+`/Applications/Backdrop.app/Contents/MacOS/Backdrop`.
+
+Its settings and log are in `%LOCALAPPDATA%\Backdrop`, in `~/Library/Application Support/Backdrop` or in
+`~/.local/share/backdrop`.
 
 ## How it works
 
-Five programs, and only the first is always there:
+On Windows it is five programs, and only the first is always there:
 
 - **Backdrop.exe** holds no video code. Windows tells it when windows open, move, close or go full screen,
   when the PC locks, sleeps or changes screens, and it decides whether anyone can see the desktop. It starts and ends the
@@ -77,7 +121,14 @@ Five programs, and only the first is always there:
 - **Backdrop Panel.exe** is the small panel by the clock. It opens in about a tenth of a second and ends when it closes.
 - **Backdrop Window.exe** is the window. It uses the WebView2 that comes with Windows and only runs while it is open.
 
+On macOS it is one program: the system's own player draws the video in a window just above the desktop picture. On Linux
+there is one for the wallpaper, which plays with mpv's library and sits in the desktop's background layer, and one for the
+window, which ends when you close it. What plays and when is decided by the same code on both, in `shared`, and the window
+shows the same pages everywhere, from `ui`.
+
 ## Building
+
+### Windows
 
 Needs the Visual Studio 2022 C++ build tools with a Windows 11 SDK, and PowerShell 7.
 
@@ -89,10 +140,25 @@ Needs the Visual Studio 2022 C++ build tools with a Windows 11 SDK, and PowerShe
 The programs land in `out`. The tests run the real programs against a pretend desktop placed off screen: covering,
 crashing, locking, an Explorer restart, two screens, switching quickly, broken files, recording, playlists and their
 hours, icons, the pointer, the panel, and memory over time. They never touch the real icons or the real pointer.
+`tools/pack.ps1` makes the zip and, with Inno Setup 6, the installer.
+
+### macOS and Linux
+
+```sh
+python3 shared/icons.py icons            # the icon font, from Microsoft's Fluent System Icons; needs fonttools and brotli
+python3 shared/pages.py pages icons
+bash mac/build.sh pages out              # needs Xcode's command line tools and Pillow
+bash linux/build.sh pages out            # needs the development files named in it, and Pillow
+bash linux/package.sh out packages       # needs nfpm
+```
+
+`.github/workflows/build.yml` does all of this on every push. It also installs the packages on several systems, drives the
+real program there with `shared/try.py`, and looks at the colours on the screen.
 
 ## Not done yet
 
 - A different wallpaper on each screen: a second screen shows the same one
 - Sound in recorded scenes
 
-Backdrop isn't connected to Wallpaper Engine or Valve.
+Backdrop isn't connected to Wallpaper Engine, Valve, Microsoft or Apple. The icons on macOS and Linux are Microsoft's
+[Fluent System Icons](https://github.com/microsoft/fluentui-system-icons), under the MIT licence.

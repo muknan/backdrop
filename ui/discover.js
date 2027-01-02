@@ -3,7 +3,7 @@
    kept key. Subscribe and Remove go through the Steam program on this PC, which downloads and deletes the files. */
 const D = new Map(), PEOPLE = new Map();                            // what Steam said about wallpapers and about their artists, by id
 const DS = { trend: 'Trending', top: 'Most popular', rated: 'Top rated', recent: 'Newest' }, RANK = { match: 12, trend: 3, top: 9, rated: 0, recent: 1 };
-const SHOP = 431960, TYPES = ['Video', 'Scene', 'Web'];
+const SHOP = 431960, TYPES = OS === 'win' ? ['Video', 'Scene', 'Web'] : ['Video'];          // scenes and web pages are drawn by Wallpaper Engine itself, and that only runs on Windows
 const SIZE_TAGS = ['Standard Definition', '1280 x 720', '1366 x 768', '1920 x 1080', '2560 x 1440', '3840 x 2160', ...['Standard Definition', '2560 x 1080', '3440 x 1440'].map(t => `Ultrawide ${t}`), ...['Standard Definition', '3840 x 1080', '5120 x 1440', '7680 x 2160'].map(t => `Dual ${t}`), ...['Standard Definition', '4096 x 768', '5760 x 1080', '7680 x 1440', '11520 x 2160'].map(t => `Triple ${t}`), ...['Standard Definition', '720 x 1280', '1080 x 1920', '1440 x 2560', '2160 x 3840'].map(t => `Portrait ${t}`), 'Other resolution', 'Dynamic resolution'];
 const PICS = /^https:\/\/(images\.steamusercontent\.com|steamuserimages-a\.akamaihd\.net)\//;
 
@@ -22,7 +22,7 @@ function asItem(x) {
 function want(l) {
   const f = S.df, rest = { numperpage: 50, appid: SHOP, return_tags: true, return_vote_data: false, return_short_description: false, language: 0 }; if (S.by) return ['by', { ...rest, steamid: S.by, page: l.page, numperpage: 100 }];
   const out = ['Application', 'Preset', 'Asset']; if (!S.mature) out.push('Mature'); if (f.min) out.push(...SIZE_TAGS.filter(t => lines(t) === null ? !f.unk : lines(t) < f.min)); if (S.dfit) out.push(...SIZE_TAGS.filter(oddShape));
-  return ['find', { ...rest, query_type: RANK[sortNow()], cursor: l.cursor, requiredtags: ['Wallpaper', f.type !== 'Any' && f.type, f.genre].filter(Boolean), excludedtags: [...new Set(out)], match_all_tags: true, search_text: S.dq.trim(), ...(sortNow() === 'trend' ? { days: 7 } : {}), cache_max_age_seconds: 300 }];
+  return ['find', { ...rest, query_type: RANK[sortNow()], cursor: l.cursor, requiredtags: ['Wallpaper', TYPES.length < 2 ? TYPES[0] : f.type !== 'Any' && f.type, f.genre].filter(Boolean), excludedtags: [...new Set(out)], match_all_tags: true, search_text: S.dq.trim(), ...(sortNow() === 'trend' ? { days: 7 } : {}), cache_max_age_seconds: 300 }];
 }
 const fits = d => !S.hid.has(d.id) && (S.mature || d.rating !== 'Mature') && (S.by ? true : !S.hidBy.has(d.by) && passes(d, S.df) && (!S.dfit || !oddShape(d.res)));
 const found = l => l.ids.map(i => D.get(i)).filter(fits);
@@ -58,7 +58,8 @@ const byLine = (id, name) => !name && !PEOPLE.get(id) ? '' : `<p class="mut">by 
 /* ---------- the page ---------- */
 const subs = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : String(n);
 const owned = id => !S.left.has(id) && LIB.some(w => w.id === id);
-const gotText = id => { const g = S.got[id]; return g === 'ask' ? 'Subscribing…' : g === 'start' ? 'Starting Steam…' : g > 0 ? `Downloading… ${g}%` : 'Downloading…'; };
+const SUBSCRIBE = by('Subscribe', 'Subscribe on Steam');          // elsewhere Steam's own page does it: it has no way in for other programs there
+const gotText = id => { const g = S.got[id]; return g === 'steam' ? 'Waiting for Steam…' : g === 'ask' ? 'Subscribing…' : g === 'start' ? 'Starting Steam…' : g > 0 ? `Downloading… ${g}%` : 'Downloading…'; };
 const dsub = d => S.got[d.id] !== undefined ? gotText(d.id) : owned(d.id) ? 'In your library' : `${d.type}<span class="nw"> · ${subs(d.subs)} subscriber${d.subs === 1 ? '' : 's'}</span>`;
 function discover() {
   if (!S.key) return keySetup(); if (S.by) return artist();
@@ -102,20 +103,20 @@ const when = s => new Date(s * 1000).toLocaleDateString('en', { year: 'numeric',
 function farDetails(d) {
   const st = S.got[d.id], dl = [['Type', d.type], ['Resolution', sizeText(d.res) || 'Not given'], ['Download', d.bytes && mbText(d.bytes)], ['Genre', d.genre !== 'Unspecified' && d.genre], ['Published', d.made && when(d.made)], ['Updated', d.updated > d.made + 86400 && when(d.updated)]].filter(x => x[1]).map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join('');
   putSheet(d.id, 'From the Steam Workshop', () => `<div class="pv sqr" id="pv">${d.img ? `<img src="${esc(d.img)}" alt="">` : ''}</div><h2>${esc(d.title)}</h2>${byLine(d.by)}<p class="mut">${d.subs.toLocaleString('en')} subscriber${d.subs === 1 ? '' : 's'}</p>
-    <div class="row act">${st !== undefined ? `<button class="btn pri" id="gt" aria-disabled="true"><span class="ring"></span><span>${gotText(d.id)}</span></button><button class="btn" data-act="unwait">Cancel</button>` : owned(d.id) ? '<button class="btn" aria-disabled="true">In your library</button>' : '<button class="btn pri" data-act="getit">Subscribe</button>'}<button class="btn" data-act="smore" aria-label="More" aria-haspopup="menu" data-tip="More">${ic(I.more)}</button></div>
-    ${st !== undefined ? "<p class=\"mut\">You can carry on. You'll get a message here when it's ready.</p>" : owned(d.id) ? '' : `<p class="mut">Steam downloads it${d.bytes ? ` (${mbText(d.bytes)})` : ''} and it appears in your library.</p>`}
+    <div class="row act">${st !== undefined ? `<button class="btn pri" id="gt" aria-disabled="true"><span class="ring"></span><span>${gotText(d.id)}</span></button><button class="btn" data-act="unwait">Cancel</button>` : owned(d.id) ? '<button class="btn" aria-disabled="true">In your library</button>' : `<button class="btn pri" data-act="getit">${SUBSCRIBE}</button>`}<button class="btn" data-act="smore" aria-label="More" aria-haspopup="menu" data-tip="More">${ic(I.more)}</button></div>
+    ${st !== undefined ? `<p class="mut">${st === 'steam' ? 'Press Subscribe on the page that Steam opens.' : 'You can carry on.'} You'll get a message here when it's ready.</p>` : owned(d.id) ? '' : `<p class="mut">Steam downloads it${d.bytes ? ` (${mbText(d.bytes)})` : ''} and it appears in your library.</p>`}
     <div class="grp"><div class="hd"><b>About</b></div><dl>${dl}</dl></div>${farNote(d)}`)();
 }
 const farNote = d => d.type === 'Video' ? '' : `<div class="grp"><p class="mut">This one is drawn live. Backdrop records it once, which takes about a minute, and then plays the recording. It won't react to your mouse or music.</p></div>`;
 function getIt(id) {
-  if (!S.engine) return dialog({ title: "Wallpaper Engine isn't installed", body: 'Steam only downloads these wallpapers to a PC that has Wallpaper Engine installed. It doesn\'t have to be running.', ok: 'Open its page on Steam', fn: () => say('steam', id) });
-  if (S.got[id] !== undefined) return; if (S.leaving === id) hideToast(); S.left.delete(id); store(); setGot(id, 'ask'); say('sub', id); if (sheetId === id) $('#sheet [data-act=unwait]')?.focus({ preventScroll: true });
+  if (!S.engine) return dialog({ title: "Wallpaper Engine isn't installed", body: `Steam only downloads these wallpapers to a ${PC} that has Wallpaper Engine installed. It doesn't have to be running.`, ok: 'Open its page on Steam', fn: () => say('steam', id) });
+  if (S.got[id] !== undefined) return; if (OS !== 'win') { setGot(id, 'steam'); return say('steam', id); } if (S.leaving === id) hideToast(); S.left.delete(id); store(); setGot(id, 'ask'); say('sub', id); if (sheetId === id) $('#sheet [data-act=unwait]')?.focus({ preventScroll: true });
 }
 /* one wallpaper's progress, or undefined when it is over */
 function setGot(id, v) { const was = S.got[id]; if (v === undefined) delete S.got[id]; else S.got[id] = v; coming(); subsNow(); if (sheetId !== id || get(id)) return; const t = $('#gt span + span'); if (t && was !== undefined && v !== undefined) t.textContent = gotText(id); else details(id); }
 /* how Steam is getting on with what was asked */
 function steamIn(d) {
-  const t = short(get(d.id)?.title ?? D.get(d.id)?.title ?? 'it', 40), why = d.code === 11 ? "Steam didn't start. Open it, sign in, and try again." : d.code === 10 ? "Backdrop can't reach Steam on this PC." : d.code === 13 ? "Steam didn't answer. Check your internet connection and try again." : "Steam didn't accept it. Try again in a minute.";
+  const t = short(get(d.id)?.title ?? D.get(d.id)?.title ?? 'it', 40), why = d.code === 11 ? "Steam didn't start. Open it, sign in, and try again." : d.code === 10 ? `Backdrop can't reach Steam on this ${PC}.` : d.code === 13 ? "Steam didn't answer. Check your internet connection and try again." : "Steam didn't accept it. Try again in a minute.";
   if (d.add) { if (S.got[d.id] === undefined) return; if (d.code) { setGot(d.id); return toast(`Couldn't subscribe to “${t}”. ${why}`, { label: 'Open on Steam', fn: () => say('steam', d.id) }, 10000, true); } return setGot(d.id, d.starting ? 'start' : d.at ?? (S.got[d.id] === 'ask' ? 0 : S.got[d.id])); }
   if (d.code && S.left.has(d.id)) { S.left.delete(d.id); store(); redraw(); subsNow(); toast(`Couldn't remove “${t}”. ${why}`, null, 10000, true); }
 }
@@ -128,13 +129,13 @@ function removeIt(id) {
   } });
 }
 const coming = () => say('coming', Object.keys(S.got).join(' '));
-function comingIn(d) { if (d.down && ['ask', 'start'].includes(S.got[d.id])) setGot(d.id, 0); }
+function comingIn(d) { if (d.down && ['ask', 'start', 'steam'].includes(S.got[d.id])) setGot(d.id, 0); }
 /* it is here: the library has it already when this runs */
 function arrived(news) {
   const mine = news.filter(w => S.got[w.id] !== undefined); mine.forEach(w => delete S.got[w.id]); subsNow(); if (sheetId && mine.some(w => w.id === sheetId)) details(sheetId);
   if (news.length) toast(news.length === 1 ? `“${short(news[0].title)}” is in your library.` : `${news.length} new wallpapers are in your library.`, news.length === 1 && get(news[0].id) ? { label: 'Set as wallpaper', fn: () => setWall(news[0].id) } : null, 8000);
 }
-const dmenu = (a, id) => { const d = D.get(id), n = PEOPLE.get(d.by); menu(a, () => (sheetId === id ? '' : mi('Details', () => details(id), { ic: I.info })) + (free(id) ? mi('Subscribe', () => getIt(id), { ic: I.get }) : '') + mi('Open on Steam', () => say('steam', id), { ic: I.globe }) + (S.by === d.by ? '' : mi(n ? `More by ${short(n, 24)}` : 'More by this artist', () => goBy(d.by), { ic: I.person })) + '<hr>' + mi('Hide this one', () => hideD(id), { ic: I.hide }) + (S.by === d.by ? '' : mi(n ? `Hide everything by ${short(n, 20)}` : 'Hide everything by this artist', () => hideBy(d.by), { ic: I.hide })) + (owned(id) ? mi('Remove…', () => removeIt(id), { ic: I.del, bad: 1 }) : ''), 'Wallpaper actions'); };
+const dmenu = (a, id) => { const d = D.get(id), n = PEOPLE.get(d.by); menu(a, () => (sheetId === id ? '' : mi('Details', () => details(id), { ic: I.info })) + (free(id) ? mi(SUBSCRIBE, () => getIt(id), { ic: I.get }) : '') + mi('Open on Steam', () => say('steam', id), { ic: I.globe }) + (S.by === d.by ? '' : mi(n ? `More by ${short(n, 24)}` : 'More by this artist', () => goBy(d.by), { ic: I.person })) + '<hr>' + mi('Hide this one', () => hideD(id), { ic: I.hide }) + (S.by === d.by ? '' : mi(n ? `Hide everything by ${short(n, 20)}` : 'Hide everything by this artist', () => hideBy(d.by), { ic: I.hide })) + (owned(id) && OS === 'win' ? mi('Remove…', () => removeIt(id), { ic: I.del, bad: 1 }) : ''), 'Wallpaper actions'); };
 function goBy(i) { keepSpot(); S.byFrom = S.view; S.by = i; S.y.by = 0; S.view = 'discover'; if (!PEOPLE.get(i)) learnNames([i]); render(); arrive(); $('#page').focus({ preventScroll: true }); }
 const refind = () => { if (S.view !== 'discover') { if (S.view === 'settings') keepY(settings); return; } if (S.by) return keepY(artist); showFound.move = true; showFound(); };
 function hideBy(i) { S.hidBy.set(i, nameBy(i)); store(); closeSheet(); refind(); toast(`Hid everything by ${PEOPLE.get(i) ? short(PEOPLE.get(i), 30) : 'this artist'} from Discover.`, { label: 'Undo', fn: () => { S.hidBy.delete(i); store(); refind(); } }, 6500); }
@@ -144,16 +145,16 @@ function hideD(id) { S.hid.set(id, D.get(id)?.title ?? ''); store(); if (sheetId
 function keySetup() {
   $('#page').innerHTML = `<div class="steps"><h1>Connect the Steam Workshop</h1><p class="mut">Once, about a minute. Steam gives you a free key that lets Backdrop search for wallpapers.</p><ol>
     <li><h3>Open Steam's key page</h3><p>Sign in, type any word as the domain name (for example “backdrop”), and agree. Steam may ask you to confirm on your phone.</p><button class="btn" data-act="keypage">${ic(I.globe)}Open the key page</button></li>
-    <li><h3>Copy the key and paste it here</h3><p>It's 32 letters and numbers. Windows encrypts it, and it only ever goes to Steam.</p><form id="kf" novalidate><div class="row kr"><input class="field" id="kv" type="password" aria-label="Steam key" aria-describedby="ke" autocomplete="off" spellcheck="false" placeholder="Paste your key"><button class="btn pri" id="kb">Connect</button></div><p class="errt" id="ke" role="alert"></p></form></li></ol></div>`;
+    <li><h3>Copy the key and paste it here</h3><p>It's 32 letters and numbers. ${by('Windows encrypts it', 'It is kept in a file only you can read')}, and it only ever goes to Steam.</p><form id="kf" novalidate><div class="row kr"><input class="field" id="kv" type="password" aria-label="Steam key" aria-describedby="ke" autocomplete="off" spellcheck="false" placeholder="Paste your key"><button class="btn pri" id="kb">Connect</button></div><p class="errt" id="ke" role="alert"></p></form></li></ol></div>`;
   $('#kf').onsubmit = e => { e.preventDefault(); const v = $('#kv').value.trim(), b = $('#kb'); if (b.dataset.busy) return; if (!/^[0-9a-f]{32}$/i.test(v)) return keyBad(v ? `A Steam key is 32 letters and numbers. This has ${v.length}.` : 'Paste your key first.'); b.dataset.busy = 1; b.innerHTML = '<span class="ring"></span>Checking…'; $('#ke').textContent = ''; say('key', v); };
   $('#kv').oninput = () => { $('#kv').classList.remove('err'); $('#ke').textContent = ''; };
 }
 const keyBad = t => { const v = $('#kv'), b = $('#kb'); if (!v) return; delete b.dataset.busy; b.textContent = 'Connect'; v.classList.add('err'); $('#ke').textContent = t; v.focus(); };
 function keyIn(d) {
-  if (!d.ok) return keyBad(d.code === 0 ? "Steam can't be reached. Check your internet connection and try again." : d.code === 401 || d.code === 403 ? "Steam doesn't accept this key. Copy it again from Steam's key page." : d.code === 200 ? "The key couldn't be saved on this PC. Try again." : "Steam isn't answering. Try again in a minute.");
+  if (!d.ok) return keyBad(d.code === 0 ? "Steam can't be reached. Check your internet connection and try again." : d.code === 401 || d.code === 403 ? "Steam doesn't accept this key. Copy it again from Steam's key page." : d.code === 200 ? `The key couldn't be saved on this ${PC}. Try again.` : "Steam isn't answering. Try again in a minute.");
   S.key = true; lists.clear(); if (S.view === 'discover') { discover(); arrive(); $('#page').focus({ preventScroll: true }); } if (S.view === 'settings') keepY(settings);
 }
-const keyOff = () => dialog({ title: 'Disconnect from the Steam Workshop?', body: 'Your key is removed from this PC, and Discover asks for it again. Your library stays.', ok: 'Disconnect', bad: 1, fn: () => { S.key = false; S.by = ''; lists.clear(); say('keyoff'); if (S.view === 'settings') keepY(settings); } });
+const keyOff = () => dialog({ title: 'Disconnect from the Steam Workshop?', body: 'Your key is removed from this ' + PC + ', and Discover asks for it again. Your library stays.', ok: 'Disconnect', bad: 1, fn: () => { S.key = false; S.by = ''; lists.clear(); say('keyoff'); if (S.view === 'settings') keepY(settings); } });
 
 const DISCOVER = {
   dopen: (b, id) => details(id), dmore: b => { const l = cur1(); if (!l || l.busy) return; if (b.classList.contains('btn')) b.innerHTML = '<span class="ring"></span>Trying…'; if (l.code !== 200 && !l.ids.length) return fetchMore(true); fetchMore(); },

@@ -1,4 +1,8 @@
-"""Draws src/backdrop.ico: two overlapping screens, drawn afresh at every size so small ones stay sharp."""
+"""Draws the icon: two overlapping screens, drawn afresh at every size so small ones stay sharp.
+
+make_icon.py [sheet.png]        src/backdrop.ico, and a sheet to look at
+make_icon.py --png <folder>     one picture for each size, for Linux
+make_icon.py --mac <folder>     an .iconset: on macOS an icon sits on a tile of its own"""
 import sys
 from pathlib import Path
 from PIL import Image, ImageDraw
@@ -8,7 +12,7 @@ BACK, FRONT, LINE = (200, 146, 216, 255), (255, 255, 255, 255), (29, 29, 31, 255
 
 
 def icon(n):
-    k = 16                                             # drawn 16 times larger, then shrunk
+    k = 16 if n <= 256 else 4                          # drawn larger, then shrunk
     im = Image.new("RGBA", (n * k, n * k), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     u = n / 20                                         # the logo is drawn on a 20-unit grid
@@ -21,6 +25,28 @@ def icon(n):
     d.rounded_rectangle([x0 + line, y0 + line, x1 - line - 1, y1 - line - 1], max(1, r - line / 2), fill=FRONT)
     return im.resize((n, n), Image.BOX)
 
+
+def tile(n):                                           # Apple's grid: a tile of 824 in a picture of 1024
+    k = max(1, 2048 // n)
+    im = Image.new("RGBA", (n * k, n * k), (0, 0, 0, 0))
+    u = n * k / 1024
+    ImageDraw.Draw(im).rounded_rectangle([100 * u, 100 * u, 924 * u, 924 * u], 185 * u, fill=LINE)
+    logo = icon(round(560 * u))
+    im.alpha_composite(logo, ((im.width - logo.width) // 2, (im.height - logo.height) // 2))
+    return im.resize((n, n), Image.LANCZOS)
+
+
+if sys.argv[1:2] in (["--png"], ["--mac"]):
+    to = Path(sys.argv[2])
+    to.mkdir(parents=True, exist_ok=True)
+    if sys.argv[1] == "--png":
+        for n in (16, 24, 32, 48, 64, 128, 256, 512):
+            icon(n).save(to / f"{n}.png")
+    else:
+        for n in (16, 32, 128, 256, 512):
+            tile(n).save(to / f"icon_{n}x{n}.png")
+            tile(n * 2).save(to / f"icon_{n}x{n}@2x.png")
+    sys.exit()
 
 here = Path(__file__).resolve().parent.parent
 all_ = [icon(n) for n in SIZES]
