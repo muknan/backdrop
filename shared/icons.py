@@ -29,6 +29,33 @@ def part(kind, want):
     return font, {to: font.getBestCmap()[c] for to, c in at.items()}
 
 
+def contours(g):
+    a = 0
+    for e in g.endPtsOfContours: yield a, e + 1, [tuple(p) for p in g.coordinates[a:e + 1]]; a = e + 1
+
+
+def area(pts): return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1])) / 2
+
+
+def inside(p, pts): return sum((a[1] > p[1]) != (b[1] > p[1]) and p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0] for a, b in zip(pts, pts[1:] + pts[:1])) % 2 == 1
+
+
+def wrong_way(g):
+    """The parts of an icon that don't run the usual way: clockwise, and a hole the other way round."""
+    all_ = list(contours(g)) if g.numberOfContours > 0 else []
+    for a, e, pts in all_:
+        hole = sum(sum(inside(p, q) for p in pts) * 2 > len(pts) for b, _, q in all_ if b != a) % 2 == 1
+        if (area(pts) > 0) != hole: yield a, e
+
+
+def turn(g):
+    """macOS makes small letters a little bolder by the way their parts run: a part that runs against the others gets thinner instead,
+    so the third dot of "more" and the cross of the silent speaker were nearly gone there."""
+    for a, e in list(wrong_way(g)):
+        pts, on = [tuple(p) for p in g.coordinates[a:e]][::-1], list(g.flags[a:e])[::-1]
+        for i in range(e - a): g.coordinates[a + i] = pts[i]; g.flags[a + i] = on[i]
+
+
 def main(out):
     (font, new), (more, filled) = part('Regular', REGULAR), part('Filled', FILLED); order = font.getGlyphOrder()[:]
     assert font['head'].unitsPerEm == more['head'].unitsPerEm
@@ -37,12 +64,13 @@ def main(out):
     font.setGlyphOrder(order); font['glyf'].glyphOrder = order
     t = CmapSubtable.newSubtable(4); t.platformID, t.platEncID, t.language, t.cmap = 3, 1, 0, new; font['cmap'].tables = [t]
     # the font says that every icon begins at its left edge, which moves each one left by its own margin: say where it really begins
-    for n in order: g = font['glyf'][n]; g.recalcBounds(font['glyf']); font['hmtx'][n] = (font['hmtx'][n][0], getattr(g, 'xMin', 0))
+    for n in order: g = font['glyf'][n]; g.expand(font['glyf']); turn(g); g.recalcBounds(font['glyf']); font['hmtx'][n] = (font['hmtx'][n][0], getattr(g, 'xMin', 0))
     font['name'].names = [n for n in font['name'].names if n.nameID in (0, 1, 2, 5, 13, 14)]
     os.makedirs(out, exist_ok=True); file = os.path.join(out, 'icons.woff2'); font.flavor = 'woff2'; font.save(file)
     with open(os.path.join(out, 'icons-license.txt'), 'wb') as f:
         f.write(b'The icons in icons.woff2 are from Fluent System Icons, https://github.com/microsoft/fluentui-system-icons\n\n' + get('LICENSE'))
     made = TTFont(file); off = {n: (made['hmtx'][n][1], getattr(made['glyf'][n], 'xMin', 0)) for n in made.getGlyphOrder()}; off = {n: v for n, v in off.items() if v[0] != v[1]}; assert not off, off
+    against = [n for n in made.getGlyphOrder() if any(wrong_way(made['glyf'][n]))]; assert not against, against
     assert set(made.getBestCmap()) == set(REGULAR) | set(FILLED), 'an icon is missing'
     print(len(new), 'icons,', os.path.getsize(file), 'bytes')
 
