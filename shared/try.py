@@ -148,11 +148,11 @@ if ok:
         js(f"go('{name}')"); time.sleep(1.6); shot('24-' + name)
     if sys.platform != 'darwin':
         js("say('key', '0123456789abcdef0123456789abcdef'); go('library'); go('discover')"); ok = until(lambda: js("return document.querySelectorAll('#page .card').length") == '2', 15, .4); check('the search asks Steam, with the key in a header', ok and any(k == '0123456789abcdef0123456789abcdef' and '0123456789' not in u for u, k in Steam.asked), (js("return document.querySelector('#page').innerText.slice(0, 300)"), Steam.asked[:2])); time.sleep(1.6); shot('25-found')
-    for i, sec in enumerate(json.loads(js("go('settings'); return JSON.stringify([...document.querySelectorAll('[data-sec]')].map(b => b.dataset.sec))") or '[]')):
-        js(f"document.querySelector('[data-sec=\"{sec}\"]').click()"); time.sleep(1.2); shot(f'26-settings{i}')
+    for sec in json.loads(js("go('settings'); return JSON.stringify([...document.querySelectorAll('.cats [data-v]')].map(b => b.dataset.v))") or '[]'):
+        js(f"document.querySelector('.cats [data-v=\"{sec}\"]').click()"); time.sleep(1); shot(f'26-{sec}'); more = js("const p = document.querySelector('#page'), y = p.scrollHeight - p.clientHeight; p.scrollTop = y; return y > 8"); more == 'true' and (time.sleep(.5), shot(f'26-{sec}-below'))
     js("put('theme', 'light'); theme(); go('library')"); time.sleep(1.8); shot('27-light'); js("put('theme', 'dark'); theme()")
     js(f'addFiles([{json.dumps(clip("broken.mp4"))}]); closeModal?.()'); ok = until(lambda: js("return !!OWN.find(w => w.file.endsWith('broken.mp4'))") == 'true', 10); js("const w = OWN.find(w => w.file.endsWith('broken.mp4')); setWall(w.id); details(w.id)"); ok = ok and until(lambda: js("return document.querySelector('#sheet').innerText.includes('Why it')") == 'true', 20, .4)
-    why = js("return [...document.querySelectorAll('#sheet .grp')].map(g => g.innerText).find(t => t.startsWith('Why it')) ?? ''"); check('it says why one can\'t be played', ok and "won't play" in why and 'record' not in why, why); time.sleep(1); shot('28-why'); js('closeSheet()')
+    why = js("return [...document.querySelectorAll('#sheet .grp')].map(g => g.innerText).find(t => t.startsWith('Why it')) ?? ''"); check('it says why one can\'t be played', ok and "won't play" in why and 'record' not in why, why); time.sleep(1); shot('28-why'); js("document.querySelector('#sheet [data-act=smore]').click()"); time.sleep(.6); shot('29-menu'); js('closePop()'); js('closeSheet()')
     if MAC: time.sleep(1); far = bd('lights'); check('its three buttons stay in the middle of the bar', far.strip() == '24', far)
     bad = js("return JSON.stringify(__wrong)"); check('nothing went wrong in the page', bad == '[]', bad)
     js("setTimeout(() => say('close'), 50); return 1"); time.sleep(2.5); check('it closes, and the wallpaper stays', js('return 1') != '1' and bool(state()))

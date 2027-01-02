@@ -1,6 +1,6 @@
 # What changed
 
-## 0.7.0
+## 0.7.1
 
 Backdrop now has an installer for Windows, and first versions for macOS and Linux.
 

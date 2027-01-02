@@ -36,11 +36,14 @@ def main(out):
         name = f'filled{to:x}'; font['glyf'].glyphs[name] = more['glyf'][was]; font['hmtx'].metrics[name] = more['hmtx'][was]; order.append(name); new[to] = name
     font.setGlyphOrder(order); font['glyf'].glyphOrder = order
     t = CmapSubtable.newSubtable(4); t.platformID, t.platEncID, t.language, t.cmap = 3, 1, 0, new; font['cmap'].tables = [t]
+    # the font says that every icon begins at its left edge, which moves each one left by its own margin: say where it really begins
+    for n in order: g = font['glyf'][n]; g.recalcBounds(font['glyf']); font['hmtx'][n] = (font['hmtx'][n][0], getattr(g, 'xMin', 0))
     font['name'].names = [n for n in font['name'].names if n.nameID in (0, 1, 2, 5, 13, 14)]
     os.makedirs(out, exist_ok=True); file = os.path.join(out, 'icons.woff2'); font.flavor = 'woff2'; font.save(file)
     with open(os.path.join(out, 'icons-license.txt'), 'wb') as f:
         f.write(b'The icons in icons.woff2 are from Fluent System Icons, https://github.com/microsoft/fluentui-system-icons\n\n' + get('LICENSE'))
-    assert set(TTFont(file).getBestCmap()) == set(REGULAR) | set(FILLED), 'an icon is missing'
+    made = TTFont(file); off = {n: (made['hmtx'][n][1], getattr(made['glyf'][n], 'xMin', 0)) for n in made.getGlyphOrder()}; off = {n: v for n, v in off.items() if v[0] != v[1]}; assert not off, off
+    assert set(made.getBestCmap()) == set(REGULAR) | set(FILLED), 'an icon is missing'
     print(len(new), 'icons,', os.path.getsize(file), 'bytes')
 
 
