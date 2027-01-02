@@ -79,9 +79,9 @@ function paint() {
 }
 const busyText = id => `<span class="ring"></span>${isLive(get(id)) && !light(get(id)) ? 'Recording…' : 'Setting…'}`;          // a scene shows as soon as there is a first picture of it
 function statusText(w) {
-  if (!w) return 'Choose one in your library'; if (!get(S.now)) return taping(w) ? `Recording it, ${taping(w).pct}%` : 'Setting…'; if (!S.on) return 'Your normal desktop picture is showing'; if (C.trouble) return "It can't be played"; if (!S.playing) return 'Paused';
+  if (!w) return 'Choose one in your library'; if (!get(S.now)) return taping(w) ? taped(w, taping(w)) : 'Setting…'; if (!S.on) return 'Your normal desktop picture is showing'; if (C.trouble) return "It can't be played"; if (!S.playing) return 'Paused';
   if (C.why === 'rule') return `Stopped while ${C.rules.find(r => r.exe.toLowerCase() === C.rule.toLowerCase())?.app ?? C.rule} is open`;
-  const p = plOf(S.list), tape = taping(w); if (tape) return `Recording it, ${tape.pct}%`; return { battery: 'Paused to save your battery', covered: 'Stopped while your desktop is covered', app: 'Paused while you use another app', locked: 'Stopped' }[C.why] ?? (p ? `${short(p.name, 30)} playlist${nextText(p)}` : isLive(w) && !light(w) && !C.none.includes(keyOf(w)) ? 'Waiting to be recorded' : w.type === 'Picture' || (isLive(w) && !light(w)) ? 'A still picture' : 'Playing');
+  const p = plOf(S.list), tape = taping(w); if (tape) return taped(w, tape); return { battery: 'Paused to save your battery', covered: 'Stopped while your desktop is covered', app: 'Paused while you use another app', locked: 'Stopped' }[C.why] ?? (p ? `${short(p.name, 30)} playlist${nextText(p)}` : isLive(w) && !light(w) && !C.none.includes(keyOf(w)) ? 'Waiting to be recorded' : w.type === 'Picture' || (isLive(w) && !light(w)) ? 'A still picture' : 'Playing');
 }
 function paintNow() {
   const w = get(S.now) ?? get(S.setting), n = $('#now'), none = !w, l = w && S.on && C.copy?.key === keyOf(w) ? C.copy : null;
@@ -91,7 +91,7 @@ function paintNow() {
   const pic = $('.pic', n), key = S.on && w ? `${w.id} ${img(w)}` : 'off'; if (pic.dataset.k !== key) { pic.dataset.k = key; pic.innerHTML = S.on && w ? `<span class="th"><img ${src(w)} data-dress="${w.id}" style="${dressCss(w.id)}" alt=""></span>` : '<span class="off" style="display:block"></span>'; }
   const set = (el, t) => { if (el.textContent !== t) el.textContent = t; }; set($('.np b', n), !w ? 'No wallpaper yet' : S.on ? w.title : 'Backdrop is off'); set($('.st', n), statusText(w));
   $('.np', n).disabled = !w; $('[data-act=prev]', n).disabled = $('[data-act=next]', n).disabled = nothing(); $('#off').disabled = none; const p = $('.pp', n); p.disabled = none || (S.on && w?.type === 'Picture' && S.playing);
-  const np = $('.np', n); if (l) np.dataset.tip = l.live ? `It moves once it's recorded, in about a minute` : `Making a lighter copy, ${l.pct}%`; else delete np.dataset.tip; $('.prog', n).hidden = !l; if (l) $('.prog i', n).style.width = l.pct + '%';
+  const np = $('.np', n); if (l) np.dataset.tip = l.live ? light(w) ? 'The last recording plays until then' : 'Only the first time, up to a minute' : `Making a lighter copy, ${l.pct}%`; else delete np.dataset.tip; $('.prog', n).hidden = !l; if (l) $('.prog i', n).style.width = l.pct + '%';
   const run = !none && S.on && S.playing, face = (b, i, t) => { if (b.dataset.f === i + t) return; b.dataset.f = i + t; b.innerHTML = ic(i); b.setAttribute('aria-label', t); b.dataset.tip = t; }; face(p, run ? I.pause : I.play, run ? 'Pause' : 'Play'); face($('#off'), I.power, S.on ? 'Turn off' : 'Turn on');
   const s = $('[data-act=sound]', n), i = S.sound ? I.vol : I.mute; if (s.dataset.f !== i) { s.dataset.f = i; s.innerHTML = ic(i); } n.hidden = S.firstrun;
 }

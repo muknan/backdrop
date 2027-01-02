@@ -68,7 +68,7 @@ leave out what the table above says.
 - **Library** has what Wallpaper Engine has already downloaded, if it is installed, and any video or picture you add or
   drop on the window. Files are only read, never changed. Click one and it is your wallpaper.
 - **Scenes and web wallpapers** are drawn by Wallpaper Engine, so it has to be installed. The first time you choose one,
-  Backdrop starts a private copy of it out of sight for about a minute and records a seamless loop. Until then a still
+  Backdrop starts a private copy of it out of sight for up to a minute and records a seamless loop. Until then a still
   picture shows. A recording is silent and doesn't react to the mouse or to music. Options the artist added, such as
   colours, can be changed, and then it is recorded again.
 - **Discover** searches the Steam Workshop. It needs a free Steam Web API key of your own, which Windows keeps encrypted

@@ -107,7 +107,7 @@ function farDetails(d) {
     ${st !== undefined ? `<p class="mut">${st === 'steam' ? 'Press Subscribe on the page that Steam opens.' : 'You can carry on.'} You'll get a message here when it's ready.</p>` : owned(d.id) ? '' : `<p class="mut">Steam downloads it${d.bytes ? ` (${mbText(d.bytes)})` : ''} and it appears in your library.</p>`}
     <div class="grp"><div class="hd"><b>About</b></div><dl>${dl}</dl></div>${farNote(d)}`)();
 }
-const farNote = d => d.type === 'Video' ? '' : `<div class="grp"><p class="mut">This one is drawn live. Backdrop records it once, which takes about a minute, and then plays the recording. It won't react to your mouse or music.</p></div>`;
+const farNote = d => d.type === 'Video' ? '' : `<div class="grp"><p class="mut">This one is drawn live. Backdrop records it once, which takes up to a minute, and then plays the recording. It won't react to your mouse or music.</p></div>`;
 function getIt(id) {
   if (!S.engine) return dialog({ title: "Wallpaper Engine isn't installed", body: `Steam only downloads these wallpapers to a ${PC} that has Wallpaper Engine installed. It doesn't have to be running.`, ok: 'Open its page on Steam', fn: () => say('steam', id) });
   if (S.got[id] !== undefined) return; if (OS !== 'win') { setGot(id, 'steam'); return say('steam', id); } if (S.leaving === id) hideToast(); S.left.delete(id); store(); setGot(id, 'ask'); say('sub', id); if (sheetId === id) $('#sheet [data-act=unwait]')?.focus({ preventScroll: true });

@@ -136,7 +136,7 @@ mark { background: none; color: var(--accent); font-weight: 600; }
 .quad { width: 128px; aspect-ratio: 16 / 10; flex: none; border-radius: 5px; overflow: hidden; display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: 2px; background: var(--ph); } .quad > span { overflow: hidden; min-width: 0; min-height: 0; } .quad img { display: block; width: 100%; height: 100%; object-fit: cover; } .quad.one { display: block; } .quad.one > span { height: 100%; } .quad > .ic { display: grid; place-items: center; height: 100%; font-size: 24px; color: var(--t3); }
 .pl b { display: block; font: 600 15px/20px var(--font); overflow-wrap: anywhere; } .pl span span { display: block; text-wrap: balance; font-size: 12px; line-height: 17px; color: var(--t3); } .pl .live { color: var(--accent); }
 .opts { display: flex; align-items: center; gap: 10px 26px; flex-wrap: wrap; margin: 0 0 20px; } .opts .lab { display: flex; align-items: center; gap: 10px; }
-.under { margin: -10px 0 20px; } .back { margin-left: -8px; } #page > .back + .head { margin-top: 0; }
+.under { margin: -10px 0 20px; } .back { margin-left: -15px; } #page > .back + .head { margin-top: 0; }
 .pick { display: flex; align-items: center; gap: 8px; margin: 12px 0 16px; } .pick .search { flex: 1; width: auto; } .errt + .pick { margin-top: 4px; }
 
 /* settings */
@@ -168,7 +168,7 @@ mark { background: none; color: var(--accent); font-weight: 600; }
 #sheet .top > span { flex: 1; } #sheet .top { gap: 2px; position: sticky; top: -14px; z-index: 2; background: var(--float); display: flex; justify-content: space-between; align-items: center; margin: -14px -20px 0; padding: 14px 12px 8px 20px; font-size: 12px; color: var(--t3); }
 #sheet .pv { width: 100%; aspect-ratio: var(--screen, 16 / 10); border-radius: 7px; overflow: hidden; position: relative; background: #000; touch-action: none; } #sheet .pv :is(img, video) { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
 #sheet .pv.can { cursor: grab; } #sheet h2 { margin: 14px 0 2px; overflow-wrap: anywhere; } #sheet .act { margin: 14px 0 4px; } #sheet .act .pri { flex: 1; }
-#sheet .grp { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 14px; } #sheet .grp > b { display: block; font-weight: 600; margin-bottom: 9px; }
+#sheet .grp { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 14px; } #sheet .grp > .btn.quiet { margin-left: -11px; } #sheet .grp > b { display: block; font-weight: 600; margin-bottom: 9px; }
 .hd { display: flex; align-items: center; gap: 10px; min-height: 28px; margin-bottom: 8px; } .hd b { flex: 1; font-weight: 600; } .hd .btn { margin-right: -10px; }
 .rw { display: grid; grid-template-columns: 112px minmax(0, 1fr) 46px; gap: 12px; align-items: center; min-height: 36px; } .rw > span { overflow-wrap: break-word; min-width: 0; line-height: 18px; padding: 4px 0; } .rw output { text-align: right; font-size: 13px; color: var(--t2); font-variant-numeric: tabular-nums; }
 .rw[data-off] input { pointer-events: none; } .rw.two { grid-template-columns: minmax(0, 1fr) auto; } .rw.two .field { width: 164px; } #sheet .seg.wide { margin-bottom: 6px; } .hint { font-size: 12px; line-height: 17px; margin-top: 4px; }

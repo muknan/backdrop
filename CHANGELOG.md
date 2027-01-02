@@ -1,5 +1,14 @@
 # What changed
 
+## 0.7.3
+
+- Windows: a scene or web wallpaper that you pick for the first time now says why it stands still: "Moves once it's recorded", with how far it is.
+  When only its options changed it says "Recording it again", and the last recording plays until then.
+- It says that a recording takes "up to a minute" instead of "about a minute".
+- The back arrow and "Show all" line up with the text around them.
+
+Which file is yours, and what to do at the first start: see [Get it](https://github.com/muknan/backdrop#get-it).
+
 ## 0.7.2
 
 Backdrop now has an installer for Windows, and first versions for macOS and Linux.

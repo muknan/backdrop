@@ -38,6 +38,7 @@ const optsOf = w => OPTIONS[w.file] ??= readOptions(RAW[w.file]);
 const textOf = (w, own = S.opt[w.id]) => optionText(optsOf(w), own ?? {});
 const recsOf = w => C?.films?.filter(n => n.startsWith(keyOf(w) + '-')) ?? [], madeWith = (w, text) => recsOf(w).find(n => n.endsWith(`-${shortHash(text)}.mp4`));
 const recOf = w => madeWith(w, textOf(w)) ?? recsOf(w)[0], stale = w => !!recsOf(w).length && !madeWith(w, textOf(w));
+const taped = (w, t) => `${light(w) ? 'Recording it again' : "Moves once it's recorded"}, ${t.pct}%`;          // the first time it stands still until then
 const taping = w => C?.copy?.live && C.copy.id === w.id ? C.copy : null, queued = w => !!C?.again?.includes(w.id);
 function sendOptions() { ask('options\n' + all().filter(isLive).map(w => [w.id, textOf(w)]).filter(x => x[1]).map(x => x.join('\t')).join('\n')); }
 function recordAgain(w) { ask(`record\t${w.id}\t${line(w.file)}\t${line(w.title)}`); }
